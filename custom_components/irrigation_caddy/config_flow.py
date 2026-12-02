@@ -14,7 +14,9 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 import homeassistant.helpers.config_validation as cv
 
+from . import schedule as sched
 from .const import (
+    CONF_ADMIN_ONLY_EDIT,
     CONF_ENABLED_ZONES,
     CONF_ZONE_DURATION,
     CONF_ZONE_DURATIONS,
@@ -26,9 +28,17 @@ from .const import (
     MAX_ZONES,
     RUN_NOW_MIN_DURATION,
 )
+from .formlogic import (
+    DAY_KEYS,
+    MODE_DAYS,
+    MODE_KEEP,
+    START_SLOTS,
+    _changed_fields,
+    _form_values,
+    _schedule_from_form,
+)
 from .options import default_duration, enabled_zones, run_now_max, zone_duration
 
-DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_LABELS = {
     "mon": "Monday",
     "tue": "Tuesday",
@@ -38,7 +48,6 @@ DAY_LABELS = {
     "sat": "Saturday",
     "sun": "Sunday",
 }
-START_SLOTS = 5
 
 
 async def _async_test_connection(host: str, port: int) -> bool:
@@ -51,17 +60,6 @@ async def _async_test_connection(host: str, port: int) -> bool:
                 return resp.status == 200
     except Exception:
         return False
-
-
-def _parse_time(value: str) -> tuple[int, int]:
-    """Parse a time selector value (HH:MM or HH:MM:SS) into 24h hour/minute."""
-    parts = value.split(":")
-    return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
-
-
-def _format_time(slot: dict) -> str:
-    """Render one startTimes entry as the HH:MM:SS a time selector expects."""
-    return f"{int(slot.get('hr', 0)):02d}:{int(slot.get('min', 0)):02d}:00"
 
 
 def _minutes_selector(
@@ -128,6 +126,9 @@ class IrrigationCaddyOptionsFlow(OptionsFlow):
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         self._config_entry = config_entry
+        # The schedule each program editor was prefilled from: a save is refused
+        # (and the form refreshed) if the controller's copy has changed since.
+        self._snapshots: dict[int, sched.Schedule] = {}
 
     # --- Entry point ---
 
@@ -138,6 +139,7 @@ class IrrigationCaddyOptionsFlow(OptionsFlow):
                 "zones",
                 "run_now",
                 *(f"program_{n}" for n in range(1, MAX_PROGRAMS + 1)),
+                "permissions",
             ],
         )
 
@@ -246,10 +248,37 @@ class IrrigationCaddyOptionsFlow(OptionsFlow):
             },
         )
 
+    # --- Permissions ---
+
+    async def async_step_permissions(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Who may edit schedules from HA (the set_program service and any editor card)."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={
+                    **self._config_entry.options,
+                    CONF_ADMIN_ONLY_EDIT: bool(user_input[CONF_ADMIN_ONLY_EDIT]),
+                },
+            )
+        schema = vol.Schema({
+            vol.Required(
+                CONF_ADMIN_ONLY_EDIT,
+                default=bool(self._config_entry.options.get(CONF_ADMIN_ONLY_EDIT, False)),
+            ): selector.BooleanSelector(),
+        })
+        return self.async_show_form(step_id="permissions", data_schema=schema)
+
     # --- Program editors ---
     #
     # One thin step per program because the flow manager dispatches on the step
     # id; they all share _async_program_step.
+    #
+    # Editing rules (docs/design-editor-ux.md section 4): the first start slot is
+    # always on, so it is a required field and can never be blank; later slots
+    # show their parked times with an arm checkbox; a day filter set on the
+    # controller is shown and kept; hidden zones keep their minutes; the form is
+    # prefilled from a fresh read of the controller, and the save is refused if
+    # the stored schedule changed in the meantime.
 
     async def async_step_program_1(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         return await self._async_program_step(1, user_input)
@@ -264,139 +293,141 @@ class IrrigationCaddyOptionsFlow(OptionsFlow):
         self, program: int, user_input: dict[str, Any] | None
     ) -> FlowResult:
         coordinator = self._coordinator()
-        if (
-            coordinator is None
-            or not coordinator.data
-            or len(coordinator.data.programs) < program
-        ):
+        if coordinator is None or not coordinator.data:
             return self.async_abort(reason="no_device_data")
 
         data = coordinator.data
-        current = data.programs[program - 1]
         zones = enabled_zones(self._config_entry, data.max_zones)
         errors: dict[str, str] = {}
+        shown = user_input  # what the re-rendered form is prefilled with, if anything
 
         if user_input is not None:
+            # A cleared optional time is simply absent from user_input; remember it
+            # as "blank" so a re-render does not refill it from the controller.
+            user_input = {
+                **{f"start_time_{i}": None for i in range(2, START_SLOTS + 1)},
+                **user_input,
+            }
+            shown = user_input
             try:
-                await coordinator.async_save_program_schedule(
+                await coordinator.async_apply_schedule(
                     program,
-                    enabled=bool(user_input["enabled"]),
-                    days={d: d in user_input.get("days", []) for d in DAY_KEYS},
-                    start_times=_collect_start_times(user_input),
-                    zone_durations=_collect_zone_durations(
-                        user_input, data.max_zones, zones, current
-                    ),
+                    lambda current: _schedule_from_form(current, user_input, zones),
+                    expected=self._snapshots.get(program),
                 )
+            except sched.ScheduleConflict as err:
+                # Show the controller's new values, keeping only the fields this
+                # user actually changed. Re-submitting the whole stale form would
+                # silently revert someone else's edit in every other field.
+                shown = _changed_fields(
+                    _form_values(self._snapshots[program], zones), user_input
+                )
+                self._snapshots[program] = err.live
+                errors["base"] = "conflict"
+            except sched.ScheduleBusy:
+                errors["base"] = "program_running"
+            except sched.ScheduleInvalid as err:
+                errors["base"] = err.errors[0]
+            except sched.ScheduleUnverified:
+                errors["base"] = "not_stored"
             except Exception:  # noqa: BLE001 — reported in the form, logged by HA
                 errors["base"] = "save_failed"
             else:
+                self._snapshots.pop(program, None)
                 return self._finish()
+
+        if program not in self._snapshots:
+            try:
+                self._snapshots[program] = await coordinator.async_read_schedule(program)
+            except Exception:  # noqa: BLE001
+                return self.async_abort(reason="no_device_data")
+        current = self._snapshots[program]
 
         return self.async_show_form(
             step_id=f"program_{program}",
-            data_schema=self._program_schema(
-                current, user_input, zones, data.max_zone_run_time
-            ),
+            data_schema=_program_schema(current, shown, zones, data.max_zone_run_time),
             errors=errors,
             description_placeholders={
                 "program": str(program),
                 "max_run": str(data.max_zone_run_time),
                 "zones": ", ".join(self._zone_label(z) for z in zones),
+                "current": sched.describe(current, data.zone_names),
             },
         )
 
-    def _program_schema(
-        self,
-        current: dict,
-        user_input: dict[str, Any] | None,
-        zones: list[int],
-        max_run: int,
-    ) -> vol.Schema:
-        """Build the edit form, pre-filled from the device (or a failed submit)."""
-        submitted = user_input or {}
 
-        def prefill(key: str, device_value):
-            return submitted.get(key, device_value)
+def _program_schema(
+    current: sched.Schedule,
+    user_input: dict[str, Any] | None,
+    zones: list[int],
+    max_run: int,
+) -> vol.Schema:
+    """Build the edit form, prefilled from the controller (overlaid by any submitted values)."""
+    values = _form_values(current, zones)
+    values.update(user_input or {})
 
-        days_on = [d for d in DAY_KEYS if current.get("daysToRun", {}).get(d)]
-        fields: dict = {
-            vol.Required(
-                "enabled", default=prefill("enabled", bool(current.get("allowRun")))
-            ): selector.BooleanSelector(),
-            vol.Required("days", default=prefill("days", days_on)): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=d, label=DAY_LABELS[d])
-                        for d in DAY_KEYS
-                    ],
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.LIST,
-                )
-            ),
-        }
+    mode_options = [
+        selector.SelectOptionDict(value=MODE_DAYS, label="Chosen days"),
+        selector.SelectOptionDict(value=sched.FILTER_EVEN, label="Every even date (all days)"),
+        selector.SelectOptionDict(value=sched.FILTER_ODD, label="Every odd date (all days)"),
+        selector.SelectOptionDict(value=sched.FILTER_EVERY_N, label="Every N days (all days)"),
+    ]
+    if current.is_advanced:
+        mode_options.append(
+            selector.SelectOptionDict(
+                value=MODE_KEEP, label="Keep as set on the controller (days plus a date filter)"
+            )
+        )
+    offered = {opt["value"] for opt in mode_options}
+    if values["day_mode"] not in offered:
+        # e.g. "keep" submitted before the controller's copy stopped being advanced
+        values["day_mode"] = _form_values(current, zones)["day_mode"]
 
-        device_times = current.get("startTimes", [])
-        for i in range(1, START_SLOTS + 1):
-            slot = device_times[i - 1] if i <= len(device_times) else {}
-            device_value = _format_time(slot) if slot.get("isOn") else None
-            value = prefill(f"start_time_{i}", device_value)
-            # Optional with a suggested value rather than a default: clearing
-            # the box has to leave the key out of user_input, or an armed slot
-            # could never be turned back off.
-            fields[
-                vol.Optional(
-                    f"start_time_{i}",
-                    description={"suggested_value": value} if value else None,
-                )
-            ] = selector.TimeSelector()
+    fields: dict = {
+        vol.Required("enabled", default=values["enabled"]): selector.BooleanSelector(),
+        vol.Required("day_mode", default=values["day_mode"]): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=mode_options, mode=selector.SelectSelectorMode.DROPDOWN
+            )
+        ),
+        vol.Required("days", default=values["days"]): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value=d, label=DAY_LABELS[d]) for d in DAY_KEYS
+                ],
+                multiple=True,
+                mode=selector.SelectSelectorMode.LIST,
+            )
+        ),
+        vol.Required("every_n", default=values["every_n"]): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=1, max=sched.MAX_EVERY_N, step=1, mode=selector.NumberSelectorMode.BOX,
+                unit_of_measurement="days",
+            )
+        ),
+        # Slot 1 is always on: required, prefilled, never blank. A program that
+        # should not water simply stays disabled.
+        vol.Required("start_time_1", default=values["start_time_1"]): selector.TimeSelector(),
+    }
 
-        # Schedule durations start at 0 (= skip this zone) and stay a box rather
-        # than a slider: a program can legitimately water a zone for far longer
-        # than a manual Run Now.
-        box = _minutes_selector(0, max_run, selector.NumberSelectorMode.BOX)
-        device_durations = current.get("zoneDuration", [])
-        for zone in zones:
-            dur = device_durations[zone - 1] if zone <= len(device_durations) else {}
-            minutes = int(dur.get("hr", 0)) * 60 + int(dur.get("min", 0))
-            fields[
-                vol.Required(f"zone_{zone}", default=prefill(f"zone_{zone}", minutes))
-            ] = box
+    for i in range(2, START_SLOTS + 1):
+        value = values[f"start_time_{i}"]
+        # Optional with a suggested value rather than a default: clearing the box
+        # has to leave the key out of user_input so the slot can be emptied.
+        fields[
+            vol.Optional(
+                f"start_time_{i}", description={"suggested_value": value} if value else None
+            )
+        ] = selector.TimeSelector()
+        fields[
+            vol.Required(f"armed_{i}", default=values[f"armed_{i}"])
+        ] = selector.BooleanSelector()
 
-        return vol.Schema(fields)
+    # Schedule durations start at 0 (= skip this zone) and stay a box rather than
+    # a slider: a program can legitimately water a zone for far longer than a
+    # manual Run Now.
+    box = _minutes_selector(0, max_run, selector.NumberSelectorMode.BOX)
+    for zone in zones:
+        fields[vol.Required(f"zone_{zone}", default=values[f"zone_{zone}"])] = box
 
-
-def _collect_start_times(user_input: dict[str, Any]) -> list[dict]:
-    """Build the 5 positional start slots; a blank field clears its slot."""
-    slots: list[dict] = []
-    for i in range(1, START_SLOTS + 1):
-        value = user_input.get(f"start_time_{i}")
-        if value:
-            hour, minute = _parse_time(value)
-            slots.append({"hr": hour, "min": minute, "isOn": True})
-        else:
-            slots.append({"hr": 0, "min": 0, "isOn": False})
-    return slots
-
-
-def _collect_zone_durations(
-    user_input: dict[str, Any],
-    zone_count: int,
-    shown: list[int],
-    current: dict,
-) -> list[dict]:
-    """Durations for every zone the controller has, in zone order.
-
-    Zones hidden from Home Assistant are not on the form, so their durations
-    are echoed back from the device unchanged — deselecting a zone must never
-    silently rewrite a schedule that still uses it.
-    """
-    device_durations = current.get("zoneDuration", [])
-    durations: list[dict] = []
-    for zone in range(1, zone_count + 1):
-        if zone in shown:
-            minutes = int(user_input.get(f"zone_{zone}", 0))
-        else:
-            dur = device_durations[zone - 1] if zone <= len(device_durations) else {}
-            minutes = int(dur.get("hr", 0)) * 60 + int(dur.get("min", 0))
-        durations.append({"hr": minutes // 60, "min": minutes % 60})
-    return durations
+    return vol.Schema(fields)

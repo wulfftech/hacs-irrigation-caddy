@@ -27,7 +27,8 @@
           "run_now": "Run Now",
           "program_1": "Edit Program 1",
           "program_2": "Edit Program 2",
-          "program_3": "Edit Program 3"
+          "program_3": "Edit Program 3",
+          "permissions": "Who can edit schedules"
         }
       },
       "zones": {
@@ -55,15 +56,21 @@
       },
       "program_1": {
         "title": "Program 1",
-        "description": "Edit program {program} on the controller. Leave a start time blank to clear that slot; set a zone to 0 to skip it. Zone run times are capped at {max_run} minutes. Only the zones selected under Zones are shown — the rest keep whatever the controller already has.\n\nZones — {zones}",
+        "description": "Edit program {program} on the controller. The form shows what is stored right now:\n\n{current}\n\nStart 1 is always on: the controller cannot turn that slot off, so it must have a time (keep the program disabled if it should not water). For slots 2-5, untick the box to keep a time without using it, or clear the time to empty the slot. Choosing an even/odd or every-N mode waters on all seven days. Set a zone to 0 to skip it; run times are capped at {max_run} minutes. Only the zones selected under Zones are shown, the rest keep what the controller has.\n\nZones: {zones}",
         "data": {
           "enabled": "Program enabled",
-          "days": "Days to run",
-          "start_time_1": "Start time 1",
+          "day_mode": "Days mode",
+          "days": "Days to run (Chosen days mode)",
+          "every_n": "Every N days (Every N days mode)",
+          "start_time_1": "Start time 1 (always on)",
           "start_time_2": "Start time 2",
+          "armed_2": "Start time 2 active",
           "start_time_3": "Start time 3",
+          "armed_3": "Start time 3 active",
           "start_time_4": "Start time 4",
+          "armed_4": "Start time 4 active",
           "start_time_5": "Start time 5",
+          "armed_5": "Start time 5 active",
           "zone_1": "Zone 1 run time",
           "zone_2": "Zone 2 run time",
           "zone_3": "Zone 3 run time",
@@ -77,15 +84,21 @@
       },
       "program_2": {
         "title": "Program 2",
-        "description": "Edit program {program} on the controller. Leave a start time blank to clear that slot; set a zone to 0 to skip it. Zone run times are capped at {max_run} minutes. Only the zones selected under Zones are shown — the rest keep whatever the controller already has.\n\nZones — {zones}",
+        "description": "Edit program {program} on the controller. The form shows what is stored right now:\n\n{current}\n\nStart 1 is always on: the controller cannot turn that slot off, so it must have a time (keep the program disabled if it should not water). For slots 2-5, untick the box to keep a time without using it, or clear the time to empty the slot. Choosing an even/odd or every-N mode waters on all seven days. Set a zone to 0 to skip it; run times are capped at {max_run} minutes. Only the zones selected under Zones are shown, the rest keep what the controller has.\n\nZones: {zones}",
         "data": {
           "enabled": "Program enabled",
-          "days": "Days to run",
-          "start_time_1": "Start time 1",
+          "day_mode": "Days mode",
+          "days": "Days to run (Chosen days mode)",
+          "every_n": "Every N days (Every N days mode)",
+          "start_time_1": "Start time 1 (always on)",
           "start_time_2": "Start time 2",
+          "armed_2": "Start time 2 active",
           "start_time_3": "Start time 3",
+          "armed_3": "Start time 3 active",
           "start_time_4": "Start time 4",
+          "armed_4": "Start time 4 active",
           "start_time_5": "Start time 5",
+          "armed_5": "Start time 5 active",
           "zone_1": "Zone 1 run time",
           "zone_2": "Zone 2 run time",
           "zone_3": "Zone 3 run time",
@@ -99,15 +112,21 @@
       },
       "program_3": {
         "title": "Program 3",
-        "description": "Edit program {program} on the controller. Leave a start time blank to clear that slot; set a zone to 0 to skip it. Zone run times are capped at {max_run} minutes. Only the zones selected under Zones are shown — the rest keep whatever the controller already has.\n\nZones — {zones}",
+        "description": "Edit program {program} on the controller. The form shows what is stored right now:\n\n{current}\n\nStart 1 is always on: the controller cannot turn that slot off, so it must have a time (keep the program disabled if it should not water). For slots 2-5, untick the box to keep a time without using it, or clear the time to empty the slot. Choosing an even/odd or every-N mode waters on all seven days. Set a zone to 0 to skip it; run times are capped at {max_run} minutes. Only the zones selected under Zones are shown, the rest keep what the controller has.\n\nZones: {zones}",
         "data": {
           "enabled": "Program enabled",
-          "days": "Days to run",
-          "start_time_1": "Start time 1",
+          "day_mode": "Days mode",
+          "days": "Days to run (Chosen days mode)",
+          "every_n": "Every N days (Every N days mode)",
+          "start_time_1": "Start time 1 (always on)",
           "start_time_2": "Start time 2",
+          "armed_2": "Start time 2 active",
           "start_time_3": "Start time 3",
+          "armed_3": "Start time 3 active",
           "start_time_4": "Start time 4",
+          "armed_4": "Start time 4 active",
           "start_time_5": "Start time 5",
+          "armed_5": "Start time 5 active",
           "zone_1": "Zone 1 run time",
           "zone_2": "Zone 2 run time",
           "zone_3": "Zone 3 run time",
@@ -118,11 +137,26 @@
           "zone_8": "Zone 8 run time",
           "zone_9": "Zone 9 run time"
         }
+      },
+      "permissions": {
+        "title": "Who can edit schedules",
+        "description": "By default any Home Assistant user can change watering schedules through the set_program service (including from scripts and dashboard buttons that call it). Turn this on to limit that to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.",
+        "data": {
+          "admin_only_edit": "Only administrators can edit schedules"
+        }
       }
     },
     "error": {
       "save_failed": "The controller rejected the schedule. Check that it is reachable and try again.",
-      "no_zones_selected": "Select at least one zone — hiding every zone would leave nothing to run."
+      "no_zones_selected": "Select at least one zone — hiding every zone would leave nothing to run.",
+      "conflict": "The schedule was changed on the controller while you were editing. The form now shows the stored values with your changes kept: check them and save again.",
+      "program_running": "This program is running right now. Try again when it has finished.",
+      "no_days": "Pick at least one day, or choose an even/odd or every-N mode.",
+      "no_zones": "An enabled program needs at least one zone with a run time above 0.",
+      "zone_too_long": "A zone run time is longer than the controller allows.",
+      "bad_every_n": "Every-N days must be between 1 and 30.",
+      "bad_time": "A start time is not a valid time.",
+      "not_stored": "The controller did not store the schedule as sent. Check it and try again."
     },
     "abort": {
       "no_device_data": "No schedule data has been read from the controller yet. Wait for it to come online and try again."
@@ -131,7 +165,7 @@
   "services": {
     "set_program": {
       "name": "Set program schedule",
-      "description": "Create or update a watering program's schedule on the Irrigation Caddy. Any field that is omitted keeps its current value on the device.",
+      "description": "Create or update a watering program's schedule on the Irrigation Caddy. Any field that is omitted keeps its current value. The first start slot is always on. Saving is refused while the program is running.",
       "fields": {
         "program": {
           "name": "Program",
@@ -147,11 +181,19 @@
         },
         "start_times": {
           "name": "Start times",
-          "description": "Up to 5 start times in 24-hour HH:MM format, e.g. \"06:00\", \"18:30\". Omit to keep current start times."
+          "description": "The start times, in order, in 24-hour HH:MM format. They are all activated: the first goes in the always-on slot 1. Slots not listed keep their time but are turned off. Omit to keep the current times."
         },
         "zone_durations": {
           "name": "Zone durations",
-          "description": "Map of zone number to run duration in minutes, e.g. zone 1 = 10, zone 3 = 15. Zones not listed are set to 0 (skipped). Omit to keep current durations."
+          "description": "Map of zone number to run duration in minutes. Zones shown in Home Assistant that are not listed are set to 0 (skipped); zones hidden under Options > Zones keep their time. Omit to keep current durations."
+        },
+        "day_filter": {
+          "name": "Day filter",
+          "description": "none, even (even dates), odd (odd dates) or every_n. An even/odd or every_n filter waters on all seven days unless days is also given."
+        },
+        "every_n": {
+          "name": "Every N days",
+          "description": "Interval in days (1-30) for the every_n filter."
         }
       }
     }

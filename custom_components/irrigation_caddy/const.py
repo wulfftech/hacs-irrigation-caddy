@@ -22,6 +22,7 @@ CONF_PORT = "port"
 CONF_ZONE_DURATION = "zone_duration"          # int minutes — fallback for every zone
 CONF_ZONE_DURATIONS = "zone_durations"        # {"<zone>": minutes} — per-zone overrides
 CONF_ENABLED_ZONES = "enabled_zones"          # [int] — zones that get entities in HA
+CONF_ADMIN_ONLY_EDIT = "admin_only_edit"      # bool — only HA admins may edit schedules
 
 # The controller needs a moment after a run/stop POST before status.json
 # reflects it, so each command schedules a second refresh this far out.

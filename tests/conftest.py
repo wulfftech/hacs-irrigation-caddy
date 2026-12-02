@@ -1,0 +1,68 @@
+"""Shared test setup.
+
+homeassistant is stubbed so the suite runs with only aiohttp and pytest installed,
+and the package is registered without executing its __init__ (which imports HA).
+Fixtures reflect behaviour observed on firmware ICEthS1-2.0.197 (docs/).
+"""
+import importlib
+import sys
+import types
+
+import pytest
+
+
+def _stub_homeassistant():
+    def mod(name, **attrs):
+        m = types.ModuleType(name)
+        m.__dict__.update(attrs)
+        sys.modules[name] = m
+        return m
+
+    class DataUpdateCoordinator:
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, hass, logger, name=None, update_interval=None):
+            self.hass = hass
+            self.data = None
+
+        async def async_refresh(self):
+            self.data = await self._async_update_data()
+
+        def async_update_listeners(self):
+            pass
+
+    class UpdateFailed(Exception):
+        pass
+
+    mod("homeassistant")
+    mod("homeassistant.core", HomeAssistant=object)
+    mod("homeassistant.helpers")
+    mod("homeassistant.helpers.event", async_call_later=lambda *a, **k: None)
+    mod(
+        "homeassistant.helpers.update_coordinator",
+        DataUpdateCoordinator=DataUpdateCoordinator,
+        UpdateFailed=UpdateFailed,
+    )
+
+
+_stub_homeassistant()
+sys.path.insert(0, "custom_components")
+pkg = types.ModuleType("irrigation_caddy")
+pkg.__path__ = ["custom_components/irrigation_caddy"]
+sys.modules["irrigation_caddy"] = pkg
+
+
+@pytest.fixture(scope="session")
+def sched():
+    return importlib.import_module("irrigation_caddy.schedule")
+
+
+@pytest.fixture(scope="session")
+def coordinator_module():
+    return importlib.import_module("irrigation_caddy.coordinator")
+
+
+@pytest.fixture(scope="session")
+def UpdateFailed():
+    return sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed
