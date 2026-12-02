@@ -44,6 +44,7 @@ ERR_NO_ZONES = "no_zones"
 ERR_TOO_LONG = "zone_too_long"
 ERR_BAD_EVERY_N = "bad_every_n"
 ERR_BAD_TIME = "bad_time"
+ERR_BAD_REQUEST = "bad_request"
 
 
 class ScheduleError(Exception):
@@ -429,6 +430,7 @@ ERROR_TEXT = {
     ERR_TOO_LONG: "A zone run time exceeds the controller's maximum",
     ERR_BAD_EVERY_N: f"Every-N days must be 1-{MAX_EVERY_N}",
     ERR_BAD_TIME: "A start time is not a valid time",
+    ERR_BAD_REQUEST: "The schedule sent is not in the expected format",
 }
 
 
@@ -437,3 +439,69 @@ def describe_error(err: Exception) -> str:
     if isinstance(err, ScheduleInvalid):
         return "; ".join(ERROR_TEXT.get(code, code) for code in err.errors)
     return str(err)
+
+
+# --- JSON form (websocket API and the card) ------------------------------------
+
+
+def to_json(schedule: Schedule) -> dict[str, Any]:
+    """The JSON shape the card reads and writes."""
+    return {
+        "enabled": schedule.enabled,
+        "days": [d for d in DAYS if d in schedule.days],
+        "day_filter": schedule.day_filter,
+        "every_n": schedule.every_n,
+        "slots": [{"time": s.label, "armed": s.armed} for s in schedule.slots],
+        "durations": list(schedule.durations),
+    }
+
+
+def from_json(data: Mapping[str, Any]) -> Schedule:
+    """Parse the card's JSON; ScheduleInvalid(["bad_request"]) if it is malformed."""
+    try:
+        days = data["days"]
+        if not isinstance(days, (list, tuple)) or not all(d in DAYS for d in days):
+            raise ValueError("days")
+        day_filter = data["day_filter"]
+        if day_filter not in FILTERS:
+            raise ValueError("day_filter")
+        every_n = int(data.get("every_n") or 0)
+        raw_slots = data["slots"]
+        if len(raw_slots) != SLOTS:
+            raise ValueError("slots")
+        slots = []
+        for i, raw in enumerate(raw_slots):
+            hh, mm = str(raw["time"]).split(":")[:2]
+            slots.append(Slot(int(hh), int(mm), True if i == 0 else bool(raw["armed"])))
+        durations = [int(m) for m in data["durations"]]
+        if len(durations) != ZONES:
+            raise ValueError("durations")
+        return Schedule(
+            enabled=bool(data["enabled"]),
+            days=frozenset(days),
+            day_filter=day_filter,
+            every_n=every_n if day_filter == FILTER_EVERY_N else 0,
+            slots=tuple(slots),
+            durations=tuple(durations),
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise ScheduleInvalid([ERR_BAD_REQUEST]) from err
+
+
+def error_payload(err: Exception) -> dict[str, Any]:
+    """A websocket result body for a failed save: {"ok": False, "error": code, ...}."""
+    body: dict[str, Any] = {"ok": False, "message": describe_error(err)}
+    if isinstance(err, ScheduleConflict):
+        body.update(error="conflict", live=to_json(err.live))
+    elif isinstance(err, ScheduleBusy):
+        body["error"] = "busy"
+    elif isinstance(err, ScheduleInvalid):
+        body.update(
+            error="invalid",
+            errors=[{"code": c, "message": ERROR_TEXT.get(c, c)} for c in err.errors],
+        )
+    elif isinstance(err, ScheduleUnverified):
+        body.update(error="not_stored", actual=to_json(err.actual))
+    else:
+        body["error"] = "unreachable"
+    return body

@@ -111,10 +111,36 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 
 ## Editing Schedules
 
-Two routes, both writing straight to the controller through one safe write path: every
+Three routes, all writing straight to the controller through one safe write path: every
 read and write is serialised (the controller is a small single-threaded device), a save
 is refused while that program is running, and the controller is read back afterwards to
 confirm it stored what was sent.
+
+### From a dashboard (schedule card)
+
+The integration ships a card, `custom:irrigation-schedule-card`, and loads it on every dashboard
+page itself, so there is nothing to install. Add one per program:
+
+```yaml
+type: custom:irrigation-schedule-card
+program: 1        # 1, 2 or 3
+# title: Front garden            (optional)
+# entity: sensor.programs_program_1_state   (optional, this is the default)
+```
+
+It shows the program read-only (days, start times with their active state, zones, the next run and
+why it won't run if the system is off or the rain sensor is wet). **Edit schedule** loads a fresh copy
+from the controller with every field prefilled, highlights what you change with its old value ("was 5
+min"), lists the changes in words above **Save**, and asks for a second tap on risky ones (switching a
+program off, a midnight start, a zone changing by 20 minutes or more). It saves as one write and tells
+you if the controller changed in the meantime (your edits are kept on top of the new values), if the
+program is running, or if the controller was too busy to confirm the save yet. Times use your device's
+12/24-hour setting. It uses plain browser inputs and no Home Assistant frontend internals, so it does
+not break when HA renames its components. If a dashboard shows "Custom element doesn't exist" after an
+update, hard-refresh the page or the companion app once.
+
+Editing follows the same rule as the service: any logged-in user, or administrators only if you turn
+on **Configure → Who can edit schedules**.
 
 ### From the UI
 

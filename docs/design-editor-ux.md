@@ -1,6 +1,6 @@
 # Schedule editor UX — design (draft 2)
 
-Status: revised after an independent review (Opus). Nothing here is implemented. Extends
+Status: revised after an independent review (Opus). Stage 1 shipped in 1.6.0 and the card (stage 2) in 1.7.0; the calendar entity and next-watering sensor are not built yet. Extends
 `design-schedule-v2.md` (the write path, `schedule.py`, firmware findings in §2 and §7 there still
 apply and are not repeated). Review changes are listed in §8.
 

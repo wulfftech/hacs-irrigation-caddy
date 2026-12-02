@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -12,13 +15,16 @@ from homeassistant.helpers import entity_registry as er
 import voluptuous as vol
 
 from . import schedule as sched
+from . import ws_api
+from .access import edit_allowed, resolve
 from .const import (
-    CONF_ADMIN_ONLY_EDIT,
+    CARD_URL,
     CONF_ENABLED_ZONES,
     DEFAULT_PORT,
     DOMAIN,
     MAX_PROGRAMS,
     MAX_ZONES,
+    VERSION,
 )
 from .coordinator import IrrigationCaddyCoordinator
 from .options import derive_enabled_zones, enabled_zones
@@ -143,15 +149,21 @@ def _parse_start_time(value) -> tuple[int, int]:
 
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
-    """Register domain-level services."""
+    """Register the domain-level service, the schedule card's websocket API and the card itself."""
 
-    def _get_coordinator() -> tuple[str, IrrigationCaddyCoordinator]:
-        coordinators = hass.data.get(DOMAIN, {})
-        if not coordinators:
-            raise HomeAssistantError("No Irrigation Caddy is configured")
-        # Single-device integration: use the first configured coordinator.
-        entry_id = next(iter(coordinators))
-        return entry_id, coordinators[entry_id]
+    ws_api.async_register(hass)
+    # Serve the card from the integration and load it on every dashboard page, once
+    # (async_setup runs once per HA start). The ?v= cache-buster follows the version,
+    # so a companion app or browser cannot keep an old copy after an update.
+    # A failure here must not take the controller entities and the service down with it.
+    try:
+        card_file = Path(__file__).parent / "www" / "irrigation-schedule-card.js"
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(card_file), False)]
+        )
+        frontend.add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("Could not register the Irrigation Caddy schedule card")
 
     async def _check_edit_allowed(entry_id: str, call: ServiceCall) -> None:
         """Enforce the "Only administrators can edit schedules" option.
@@ -159,17 +171,16 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
         Calls with no user (automations, the system) are always allowed; a call
         made by a person, including through a script they ran, carries their id.
         """
-        entry = hass.config_entries.async_get_entry(entry_id)
-        if entry is None or not entry.options.get(CONF_ADMIN_ONLY_EDIT):
-            return
-        if call.context.user_id is None:
-            return
-        user = await hass.auth.async_get_user(call.context.user_id)
-        if user is None or not user.is_admin:
+        user_id = call.context.user_id
+        is_admin = None
+        if user_id is not None:
+            user = await hass.auth.async_get_user(user_id)
+            is_admin = bool(user and user.is_admin)
+        if not edit_allowed(hass, entry_id, is_admin):
             raise HomeAssistantError("Only administrators can edit irrigation schedules")
 
     async def handle_set_program(call: ServiceCall) -> None:
-        entry_id, coordinator = _get_coordinator()
+        entry_id, coordinator = resolve(hass)
         await _check_edit_allowed(entry_id, call)
         if coordinator.data is None:
             raise HomeAssistantError(
