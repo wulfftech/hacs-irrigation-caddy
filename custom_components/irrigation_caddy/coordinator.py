@@ -532,16 +532,19 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                     )
 
                 _, current = await self._read_program(program)
+                new = change(current) if callable(change) else change
+                if new == current:
+                    # Already what was asked for: success, even if ``expected`` is
+                    # stale. A double tap, or a retry after a lost response, must
+                    # not look like a conflict with the user's own first save.
+                    return ApplyResult(new, current, "unchanged", [])
                 if expected is not None and expected != current:
                     raise sched.ScheduleConflict(current)
-                new = change(current) if callable(change) else change
                 errors = sched.validate(new, max_run, strict=strict)
                 if errors:
                     raise sched.ScheduleInvalid(errors)
                 names = self.data.zone_names if self.data else []
                 changes = sched.diff(current, new, names)
-                if new == current:
-                    return ApplyResult(new, current, "unchanged", [])
                 if dry_run:
                     return ApplyResult(new, current, "dry_run", changes)
 

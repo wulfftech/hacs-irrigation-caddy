@@ -1,7 +1,6 @@
 """Sensor entities for Irrigation Caddy."""
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -15,10 +14,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import schedule as sched
 from .const import DOMAIN, MAX_PROGRAMS, MAX_ZONES, RUN_NOW_PROGRAM
-from .coordinator import IrrigationCaddyCoordinator, IrrigationCaddyData
+from .coordinator import IrrigationCaddyCoordinator
 from .device_info import programs_device_info, system_device_info
+from .view import schedule_view
 
 
 async def async_setup_entry(
@@ -99,61 +98,6 @@ class IrrigationCaddyActiveProgramSensor(CoordinatorEntity[IrrigationCaddyCoordi
         return self.coordinator.data.prog_number
 
 
-def schedule_attribute(data: IrrigationCaddyData, program: int) -> dict[str, Any] | None:
-    """The structured ``schedule`` attribute a card or automation can read.
-
-    Everything an editor needs to show a prefilled form, plus the next run and
-    whether it will actually fire. Even/odd, every-N and partial-day next-run
-    times follow the controller's calendar behaviour and are not verified
-    against its real scheduler.
-    """
-    schedule = data.schedule(program)
-    if schedule is None:
-        return None
-    # Until the program's day filter has been read (first poll, or a page that
-    # won't parse) the filter and next run are unknown: say so rather than guess.
-    filter_known = program in data.day_filters
-    now = datetime.now(data.controller_tz())
-    upcoming = sched.next_run(schedule, now) if filter_known else None
-    if not filter_known:
-        reason = "unknown"
-    elif not schedule.enabled:
-        reason = "disabled"
-    elif not data.allow_run:
-        reason = "system_off"
-    elif data.use_sensor1 and data.is_raining:
-        reason = "rain_sensor"
-    elif upcoming is None:
-        reason = "nothing_scheduled"
-    else:
-        reason = None
-    names = data.zone_names
-    return {
-        "enabled": schedule.enabled,
-        "days": [d for d in sched.DAYS if d in schedule.days],
-        "day_filter": schedule.day_filter if filter_known else None,
-        "every_n": schedule.every_n if filter_known else None,
-        "advanced": schedule.is_advanced if filter_known else None,
-        "slots": [
-            {"time": s.label, "armed": s.armed, "always_on": i == 0}
-            for i, s in enumerate(schedule.slots)
-        ],
-        "zones": [
-            {
-                "zone": i + 1,
-                "name": names[i] if i < len(names) else f"Zone {i + 1}",
-                "minutes": minutes,
-            }
-            for i, minutes in enumerate(schedule.durations)
-        ],
-        "total_minutes": schedule.total_minutes,
-        "next_run": upcoming.isoformat() if upcoming else None,
-        "will_run": reason is None,
-        "reason": reason,
-        "summary": sched.describe(schedule, names),
-    }
-
-
 class IrrigationCaddyProgramStateSensor(CoordinatorEntity[IrrigationCaddyCoordinator], SensorEntity):
     """State of one saved program: running, enabled, or disabled.
 
@@ -222,7 +166,7 @@ class IrrigationCaddyProgramStateSensor(CoordinatorEntity[IrrigationCaddyCoordin
                 durations[zone_name] = minutes
         attrs["zone_durations_minutes"] = durations
         attrs["total_run_minutes"] = sum(durations.values())
-        if (structured := schedule_attribute(data, self._program)) is not None:
+        if (structured := schedule_view(data, self._program)) is not None:
             attrs["schedule"] = structured
         return attrs
 
