@@ -7,9 +7,11 @@ from typing import Any
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from . import schedule as sched
 from .const import DOMAIN, MAX_PROGRAMS, OPTIMISTIC_TIMEOUT_SECONDS
 from .coordinator import IrrigationCaddyCoordinator
 from .device_info import programs_device_info, run_now_device_info, system_device_info
@@ -213,8 +215,13 @@ class IrrigationCaddyProgramEnableSwitch(CoordinatorEntity[IrrigationCaddyCoordi
         self.async_write_ha_state()
         try:
             await self.coordinator.async_set_program_enabled(self._program, True)
+        except sched.ScheduleError as err:
+            self._optimistic_state = None
+            self.async_write_ha_state()
+            raise HomeAssistantError(sched.describe_error(err)) from err
         except Exception:
             self._optimistic_state = None
+            self.async_write_ha_state()
             raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -222,6 +229,11 @@ class IrrigationCaddyProgramEnableSwitch(CoordinatorEntity[IrrigationCaddyCoordi
         self.async_write_ha_state()
         try:
             await self.coordinator.async_set_program_enabled(self._program, False)
+        except sched.ScheduleError as err:
+            self._optimistic_state = None
+            self.async_write_ha_state()
+            raise HomeAssistantError(sched.describe_error(err)) from err
         except Exception:
             self._optimistic_state = None
+            self.async_write_ha_state()
             raise

@@ -2,7 +2,7 @@ set_program:
   name: Set program schedule
   description: >-
     Create or update a watering program's schedule on the Irrigation Caddy.
-    Any field that is omitted keeps its current value on the device.
+    Any field that is omitted keeps its current value. The first start slot is always on.
   fields:
     program:
       name: Program
@@ -28,8 +28,9 @@ set_program:
     start_times:
       name: Start times
       description: >-
-        Up to 5 start times in 24-hour HH:MM format, e.g. "06:00", "18:30".
-        Omit to keep current start times.
+        Up to 5 start times in 24-hour HH:MM format, e.g. "06:00", "18:30". All
+        are activated; the first goes in the always-on slot 1, and slots not
+        listed keep their time but are turned off. Omit to keep current start times.
       example: '["06:00"]'
       selector:
         object:
@@ -37,7 +38,30 @@ set_program:
       name: Zone durations
       description: >-
         Map of zone number to run duration in minutes, e.g. {"1": 10, "3": 15}.
-        Zones not listed are set to 0 (skipped). Omit to keep current durations.
+        Zones shown in Home Assistant that are not listed are set to 0 (skipped);
+        zones hidden under Options > Zones keep their time. Omit to keep current durations.
       example: '{"1": 10}'
       selector:
         object:
+    day_filter:
+      name: Day filter
+      description: >-
+        none, even (even dates), odd (odd dates) or every_n. An even/odd or
+        every_n filter waters on all seven days unless days is also given.
+      example: even
+      selector:
+        select:
+          options:
+            - none
+            - even
+            - odd
+            - every_n
+    every_n:
+      name: Every N days
+      description: Interval in days (1-30) for the every_n filter.
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 30
+          mode: box

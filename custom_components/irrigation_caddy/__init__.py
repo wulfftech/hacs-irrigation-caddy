@@ -11,7 +11,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 import voluptuous as vol
 
-from .const import CONF_ENABLED_ZONES, DEFAULT_PORT, DOMAIN, MAX_PROGRAMS, MAX_ZONES
+from . import schedule as sched
+from .const import (
+    CONF_ADMIN_ONLY_EDIT,
+    CONF_ENABLED_ZONES,
+    DEFAULT_PORT,
+    DOMAIN,
+    MAX_PROGRAMS,
+    MAX_ZONES,
+)
 from .coordinator import IrrigationCaddyCoordinator
 from .options import derive_enabled_zones, enabled_zones
 
@@ -36,6 +44,8 @@ ATTR_ENABLED = "enabled"
 ATTR_DAYS = "days"
 ATTR_START_TIMES = "start_times"
 ATTR_ZONE_DURATIONS = "zone_durations"
+ATTR_DAY_FILTER = "day_filter"
+ATTR_EVERY_N = "every_n"
 
 VALID_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
@@ -48,6 +58,10 @@ SET_PROGRAM_SCHEMA = vol.Schema(
         ),
         vol.Optional(ATTR_START_TIMES): vol.All(
             cv.ensure_list, [cv.time]
+        ),
+        vol.Optional(ATTR_DAY_FILTER): vol.In(sched.FILTERS),
+        vol.Optional(ATTR_EVERY_N): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=sched.MAX_EVERY_N)
         ),
         vol.Optional(ATTR_ZONE_DURATIONS): vol.Schema(
             {vol.Coerce(int): vol.All(vol.Coerce(int), vol.Range(min=0, max=720))}
@@ -131,65 +145,82 @@ def _parse_start_time(value) -> tuple[int, int]:
 async def async_setup(hass: HomeAssistant, config) -> bool:
     """Register domain-level services."""
 
-    def _get_coordinator() -> IrrigationCaddyCoordinator:
+    def _get_coordinator() -> tuple[str, IrrigationCaddyCoordinator]:
         coordinators = hass.data.get(DOMAIN, {})
         if not coordinators:
             raise HomeAssistantError("No Irrigation Caddy is configured")
         # Single-device integration: use the first configured coordinator.
-        return next(iter(coordinators.values()))
+        entry_id = next(iter(coordinators))
+        return entry_id, coordinators[entry_id]
+
+    async def _check_edit_allowed(entry_id: str, call: ServiceCall) -> None:
+        """Enforce the "Only administrators can edit schedules" option.
+
+        Calls with no user (automations, the system) are always allowed; a call
+        made by a person, including through a script they ran, carries their id.
+        """
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or not entry.options.get(CONF_ADMIN_ONLY_EDIT):
+            return
+        if call.context.user_id is None:
+            return
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is None or not user.is_admin:
+            raise HomeAssistantError("Only administrators can edit irrigation schedules")
 
     async def handle_set_program(call: ServiceCall) -> None:
-        coordinator = _get_coordinator()
+        entry_id, coordinator = _get_coordinator()
+        await _check_edit_allowed(entry_id, call)
         if coordinator.data is None:
             raise HomeAssistantError(
                 "Irrigation Caddy has no data yet — the controller is unreachable"
             )
         program = call.data[ATTR_PROGRAM]
+        max_zones = coordinator.data.max_zones
 
         kwargs: dict = {}
         if ATTR_ENABLED in call.data:
             kwargs["enabled"] = call.data[ATTR_ENABLED]
         if ATTR_DAYS in call.data:
-            days = {d: False for d in VALID_DAYS}
-            for d in call.data[ATTR_DAYS]:
-                days[d] = True
-            kwargs["days"] = days
+            kwargs["days"] = list(call.data[ATTR_DAYS])
         if ATTR_START_TIMES in call.data:
-            start_times = []
-            for value in call.data[ATTR_START_TIMES]:
-                hour, minute = _parse_start_time(value)
-                # Any explicitly listed time is armed, including 00:00.
-                start_times.append({"hr": hour, "min": minute, "isOn": True})
-            while len(start_times) < 5:
-                start_times.append({"hr": 0, "min": 0, "isOn": False})
-            kwargs["start_times"] = start_times[:5]
+            # The listed times are armed in order (the first is slot 0, which is
+            # always on); unlisted slots keep their time but are disarmed.
+            kwargs["start_times"] = [_parse_start_time(v) for v in call.data[ATTR_START_TIMES]]
+            if not kwargs["start_times"]:
+                raise HomeAssistantError(
+                    "start_times needs at least one time: the first start slot cannot be turned off"
+                )
+        if ATTR_DAY_FILTER in call.data:
+            kwargs["day_filter"] = call.data[ATTR_DAY_FILTER]
+        if ATTR_EVERY_N in call.data:
+            kwargs["every_n"] = call.data[ATTR_EVERY_N]
+            kwargs.setdefault("day_filter", sched.FILTER_EVERY_N)
+        if kwargs.get("day_filter") == sched.FILTER_EVERY_N and "every_n" not in kwargs:
+            raise HomeAssistantError("day_filter every_n needs every_n (1-30 days)")
         if ATTR_ZONE_DURATIONS in call.data:
-            max_zones = coordinator.data.max_zones
-            max_run = coordinator.data.max_zone_run_time
-            durations = [{"hr": 0, "min": 0} for _ in range(max_zones)]
+            durations: dict[int, int] = {}
             for zone_str, minutes in call.data[ATTR_ZONE_DURATIONS].items():
                 zone = int(zone_str)
                 if not 1 <= zone <= max_zones:
-                    raise HomeAssistantError(
-                        f"Zone {zone} is out of range (1-{max_zones})"
-                    )
-                # The controller enforces maxZRunTime itself; reject rather than
-                # silently truncate, so the saved schedule matches what was asked.
-                if minutes > max_run:
-                    raise HomeAssistantError(
-                        f"Zone {zone}: {minutes} minutes exceeds the controller's "
-                        f"maximum zone run time of {max_run} minutes"
-                    )
-                durations[zone - 1] = {
-                    "hr": minutes // 60,
-                    "min": minutes % 60,
-                }
+                    raise HomeAssistantError(f"Zone {zone} is out of range (1-{max_zones})")
+                durations[zone] = int(minutes)
             kwargs["zone_durations"] = durations
+            # Zones hidden from HA keep their minutes; shown zones not listed go to 0.
+            kwargs["shown_zones"] = coordinator.enabled_zones
 
         try:
-            await coordinator.async_save_program_schedule(program, **kwargs)
+            result = await coordinator.async_apply_schedule(
+                program, lambda current: sched.apply_changes(current, **kwargs)
+            )
+        except sched.ScheduleError as err:
+            raise HomeAssistantError(sched.describe_error(err)) from err
         except Exception as err:
             raise HomeAssistantError(f"Failed to save program {program}: {err}") from err
+        if result.state == "saved_unconfirmed":
+            _LOGGER.warning(
+                "Program %s was sent but could not be read back from the controller yet", program
+            )
 
     hass.services.async_register(
         DOMAIN, SERVICE_SET_PROGRAM, handle_set_program, schema=SET_PROGRAM_SCHEMA
@@ -203,8 +234,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         coordinator: IrrigationCaddyCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_close()
-        if not hass.data[DOMAIN]:
-            hass.services.async_remove(DOMAIN, SERVICE_SET_PROGRAM)
+        # The service is registered once in async_setup, which does not run again
+        # on a reload, so it must stay registered: removing it here left
+        # set_program missing after any reload until HA restarted. The handler
+        # already raises a clear error when no controller is configured.
     return unload_ok
 
 

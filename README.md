@@ -60,6 +60,7 @@ Click **Configure** on the integration card. You get a menu:
   that hasn't been given one. Sliders, 1–30 minutes (or the controller's `maxZRunTime`
   if that is lower)
 - **Edit Program 1 / 2 / 3** — the full schedule editor (see below)
+- **Who can edit schedules** — optionally limit schedule editing to administrators
 
 Zones you don't select get no switch, no duration slider, and no field in the program
 editors — so to add a zone to a program, select it under **Zones** first. Deselecting a
@@ -110,28 +111,37 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 
 ## Editing Schedules
 
-Two routes, both writing straight to the controller.
+Two routes, both writing straight to the controller through one safe write path: every
+read and write is serialised (the controller is a small single-threaded device), a save
+is refused while that program is running, and the controller is read back afterwards to
+confirm it stored what was sent.
 
 ### From the UI
 
 **Settings → Devices & Services → Irrigation Caddy → Configure → Edit Program N.**
-The form is pre-filled from the device and shows:
+The form is pre-filled from a fresh read of the controller, shows the current schedule in
+its description, and refuses to save if someone changed the program on the controller's own
+web UI while you were editing (it reloads your changes against the new values instead).
 
 - **Program enabled** — arm or disarm the whole program
-- **Days to run** — checkboxes, Monday through Sunday
-- **Start time 1–5** — leave a slot blank to clear it
+- **Days mode** — *Chosen days*, *every even date*, *every odd date* or *every N days*. The
+  three filter modes water on all seven days. A program that has days **and** a date filter
+  set on the controller shows a "keep as set on the controller" option and is left alone
+  unless you pick another mode
+- **Start time 1 (always on)** — the controller cannot turn its first start slot off, so this
+  field always needs a time (keep the program disabled if it shouldn't water). A slot at
+  00:00 really is a midnight start
+- **Start time 2–5** — each has a time and an **active** box. Untick it to keep a time
+  without using it; clear the time to empty the slot
 - **Zone run time** — one box per selected zone; minutes, 0 to skip that zone. Capped at
   the controller's own zone limit (`maxZRunTime`, 40 minutes by default) — schedules are
-  not held to the 30-minute Run Now slider limit
-
-Submitting sends the whole schedule as one POST, which is exactly how the controller's
-own web form behaves — so a partial edit can't leave it in a half-saved state.
+  not held to the 30-minute Run Now slider limit. Zones hidden under **Zones** keep their
+  time
 
 ### From an automation (`set_program` service)
 
 The same edits are available as `irrigation_caddy.set_program`. Any field
-you omit keeps its current value on the device, so you can change just days,
-just times, or just durations:
+you omit keeps its current value, so you can change just days, just times, or just durations:
 
 ```yaml
 # Example: Program 2 waters Mon/Wed/Fri at 06:00 and 18:30, zone 1 for 10 min
@@ -140,8 +150,8 @@ data:
   program: 2
   enabled: true
   days: ["mon", "wed", "fri"]
-  start_times: ["06:00", "18:30"]   # up to 5, 24-hour HH:MM; listed = armed
-  zone_durations: {"1": 10}         # zones not listed are set to 0 (skipped)
+  start_times: ["06:00", "18:30"]   # up to 5, 24-hour HH:MM; the first is the always-on slot
+  zone_durations: {"1": 10}         # shown zones not listed are set to 0 (skipped)
 ```
 
 Fields:
@@ -151,10 +161,28 @@ Fields:
 | `program` | int 1–3 | required |
 | `enabled` | bool | arm/disarm the program |
 | `days` | list | subset of mon/tue/wed/thu/fri/sat/sun |
-| `start_times` | list of HH:MM | max 5; every listed time is armed; slots beyond the list are cleared |
-| `zone_durations` | map zone→minutes | zones not listed are skipped |
+| `start_times` | list of HH:MM | 1–5; every listed time is activated, the first goes in the always-on slot; unlisted slots keep their time but are turned off |
+| `day_filter` | `none`, `even`, `odd`, `every_n` | a filter waters on all seven days unless `days` is also given |
+| `every_n` | int 1–30 | interval for `every_n` |
+| `zone_durations` | map zone→minutes | shown zones not listed are skipped; zones hidden under **Zones** keep their time |
 
-The current schedule is always visible as attributes on `sensor.program_N_state`.
+The service is available to every Home Assistant user (and to scripts they run). Turn on
+**Configure → Who can edit schedules** to limit it to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.
+
+The current schedule is visible on `sensor.program_N_state`: the classic attributes, plus a
+structured `schedule` attribute (days, day filter, all five start slots with their active state,
+zone minutes, `next_run`, `will_run` and the reason it won't). Next-run times for even/odd,
+every-N and partial-day programs follow the controller's own calendar and have not been
+verified against its real scheduler.
+
+> **Upgrading to v1.6.0.** Saving a program no longer wipes a start time that was kept but
+> turned off, or its even/odd and every-N setting (v1.5.1 fixed the latter). The first start
+> slot is treated as always on, as the controller does, so a program with a 00:00 first slot shows
+> a midnight start. `set_program` leaves zones hidden under **Zones** alone.
+>
+> `set_program` is stricter than before: it refuses to save an enabled program with no days or
+> no zone time, and refuses a program that is running; choosing only `every_n` or a filter ticks all
+> seven days. The program enable switches still work while a program runs.
 
 ## Automations Example
 
