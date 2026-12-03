@@ -418,8 +418,32 @@ def occurrences(schedule: Schedule, after: datetime, days: int = 14) -> Iterator
                 yield moment
 
 
-def next_run(schedule: Schedule, after: datetime, days: int = 14) -> datetime | None:
+# Far enough that any valid schedule has a run inside it: the rarest is every 30
+# days restricted to a single weekday, which can be 210 days apart.
+HORIZON_DAYS = 400
+
+
+def next_run(schedule: Schedule, after: datetime, days: int = HORIZON_DAYS) -> datetime | None:
     return next(occurrences(schedule, after, days), None)
+
+
+def runs_between(
+    schedule: Schedule, start: datetime, end: datetime
+) -> Iterator[tuple[datetime, datetime]]:
+    """(begin, finish) of each run overlapping [start, end), in order of begin.
+
+    ``start`` and ``end`` are tz-aware and expressed in the controller's local
+    time. A run lasts the program's total zone time.
+    """
+    if not schedule.total_minutes or end <= start:
+        return
+    length = timedelta(minutes=schedule.total_minutes)
+    earliest = start - length  # a run that began before ``start`` may still be going
+    span = min((end - earliest).days + 1, HORIZON_DAYS)
+    for begin in occurrences(schedule, earliest, span):
+        if begin >= end:
+            return
+        yield begin, begin + length
 
 
 # --- Messages ---------------------------------------------------------------

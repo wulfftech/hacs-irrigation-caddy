@@ -196,6 +196,28 @@
           "description": "Interval in days (1-30) for the every_n filter."
         }
       }
+    },
+    "rain_delay": {
+      "name": "Set rain delay",
+      "description": "Skip scheduled watering until a time, by switching the controller off and back on afterwards. Give either hours or until. An active delay is only extended.",
+      "fields": {
+        "hours": {
+          "name": "Hours",
+          "description": "How long to skip watering for."
+        },
+        "until": {
+          "name": "Until",
+          "description": "When watering may resume (at most 7 days ahead)."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Shown on the Rain Delay Until sensor."
+        }
+      }
+    },
+    "cancel_rain_delay": {
+      "name": "Cancel rain delay",
+      "description": "End the rain delay now, switching the controller back on if the delay switched it off."
     }
   }
 }

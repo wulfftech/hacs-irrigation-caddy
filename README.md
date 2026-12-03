@@ -86,6 +86,10 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 | `sensor.active_zone` | Sensor | Name of currently active zone |
 | `sensor.active_program` | Sensor | Active program number (0 = none, 4 = manual run) |
 | `sensor.zone_time_remaining` / `_program_time_remaining` | Sensor | Seconds left in current run |
+| `calendar.programs_schedule` | Calendar | Upcoming runs of all three programs (read-only) |
+| `sensor.programs_next_watering` | Timestamp sensor | When the next scheduled run starts; attributes say which program and whether it will run |
+| `sensor.programs_rain_delay_until` | Timestamp sensor | When the active rain delay ends |
+| `button.programs_rain_delay_24_hours` / `..._cancel_rain_delay` | Buttons | Start a 24 h rain delay, or end it |
 | `binary_sensor.watering` | Binary Sensor | True when any zone is running |
 | `binary_sensor.system_enabled` | Binary Sensor | True when controller is enabled |
 | `binary_sensor.rain_sensor_*` | Binary Sensor | Rain sensor wet/enabled state |
@@ -209,6 +213,43 @@ verified against its real scheduler.
 > `set_program` is stricter than before: it refuses to save an enabled program with no days or
 > no zone time, and refuses a program that is running; choosing only `every_n` or a filter ticks all
 > seven days. The program enable switches still work while a program runs.
+
+## Calendar and next watering
+
+`calendar.programs_schedule` lists the scheduled runs of all three programs, from today on. It is
+worked out from the schedules stored on the controller (no extra traffic to the device) and is
+read-only. It does not invent history: earlier days are not listed. `sensor.programs_next_watering`
+is the next start time; its `will_run` attribute is false, with a `reason`, when the controller is
+switched off or its rain sensor is wet. Times for even/odd, every-N and partial-day programs follow
+the controller's own calendar and have not been verified against its real scheduler.
+
+## Rain delay
+
+`irrigation_caddy.rain_delay` skips scheduled watering until a time (`hours: 24`, or
+`until: "2026-12-04 23:59:00"`, at most 7 days). The controller has no rain delay of its own, so
+this switches the whole controller off, like its System OFF button, and back on afterwards. That also
+stops anything running at that moment. `irrigation_caddy.cancel_rain_delay` ends it early.
+
+- Only what the delay switched off is switched back on: a controller that was already off stays off.
+- Switching the controller on during a delay (from HA or at the controller) ends the delay.
+  Switching it off with the System switch in HA keeps it off afterwards.
+- The delay survives a Home Assistant restart. **The controller cannot time it itself: if Home
+  Assistant is down when a delay ends, watering stays off until Home Assistant is back.**
+- A delay that is already active is only extended; cancel it to shorten it.
+- Switching the controller off *at the controller itself* during a delay cannot be told apart from the
+  delay, so it is switched back on when the delay ends. Use the System switch in HA to keep it off.
+- If it can't be switched back on, a notification appears in HA five minutes after the delay ends and
+  HA keeps trying. Whether the controller keeps its off state through a power cut is untested; if it
+  does not, a reboot ends the delay early.
+- The calendar marks skipped runs, and the next-watering sensor and schedule cards show the delay.
+
+### Skip rain days from the forecast (blueprint)
+
+`blueprints/automation/irrigation_caddy/rain_delay.yaml` checks today's forecast at two times and,
+when the forecast rain and chance of rain both reach your thresholds (default 5 mm and 60 %), sets a
+rain delay until 23:59. A forecast with no chance of rain is judged on the amount alone. Copy it to your HA `blueprints/automation/irrigation_caddy/` folder (or import
+it by URL), then create an automation from it and choose your weather entity. The Bureau of
+Meteorology integration's forecast rain is the top of its range, which is why both thresholds apply.
 
 ## Automations Example
 

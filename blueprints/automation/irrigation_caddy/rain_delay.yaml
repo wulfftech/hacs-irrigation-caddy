@@ -1,0 +1,110 @@
+blueprint:
+  name: Irrigation rain delay from forecast
+  description: >-
+    At the times you choose, read today's forecast and, when enough rain is likely,
+    skip watering for the rest of the day with irrigation_caddy.rain_delay. The
+    controller is switched back on when the delay ends. Needs the Irrigation Caddy
+    integration 1.9.0 or later and a weather entity with a daily forecast.
+  domain: automation
+  source_url: https://github.com/wulfftech/hacs-irrigation-caddy/blob/main/blueprints/automation/irrigation_caddy/rain_delay.yaml
+  input:
+    weather_entity:
+      name: Weather
+      description: A weather entity with a daily forecast, for example the Bureau of Meteorology one.
+      selector:
+        entity:
+          domain: weather
+    min_rain_mm:
+      name: Rain needed
+      description: >-
+        Skip when the forecast rain for today is at least this much. The Bureau of
+        Meteorology integration reports the top of its forecast range.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          mode: box
+          unit_of_measurement: mm
+    min_probability:
+      name: Chance of rain needed
+      description: >-
+        ...and the chance of rain is at least this. Ignored for a forecast that gives
+        no chance of rain.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 5
+          mode: slider
+          unit_of_measurement: "%"
+    first_check:
+      name: First check
+      description: Pick a time shortly before the first watering of the day.
+      default: "05:00:00"
+      selector:
+        time:
+    second_check:
+      name: Second check
+      description: A later look at an updated forecast, before afternoon watering.
+      default: "14:00:00"
+      selector:
+        time:
+    skipped_actions:
+      name: When watering is skipped
+      description: Optional actions, such as a notification. rain_mm and rain_chance are available.
+      default: []
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  weather: !input weather_entity
+  min_mm: !input min_rain_mm
+  min_chance: !input min_probability
+
+triggers:
+  - trigger: time
+    at: !input first_check
+  - trigger: time
+    at: !input second_check
+
+conditions: []
+
+actions:
+  - action: weather.get_forecasts
+    target:
+      entity_id: !input weather_entity
+    data:
+      type: daily
+    response_variable: forecast
+  - variables:
+      today_index: >-
+        {% set found = namespace(index=-1) %}
+        {% for f in forecast[weather].forecast %}
+          {% set t = as_datetime(f.datetime) %}
+          {% set d = (t if t.tzinfo is none else t.astimezone(now().tzinfo)).date() %}
+          {% if found.index < 0 and d == now().date() %}{% set found.index = loop.index0 %}{% endif %}
+        {% endfor %}
+        {{ found.index }}
+  - variables:
+      rain_mm: >-
+        {{ forecast[weather].forecast[today_index].get('precipitation') | float(0) if today_index >= 0 else 0 }}
+      rain_chance: >-
+        {% set p = forecast[weather].forecast[today_index].get('precipitation_probability') if today_index >= 0 else 0 %}
+        {{ -1 if p is none else p | float(0) }}
+  - condition: template
+    value_template: >-
+      {{ today_index >= 0 and rain_mm >= min_mm | float
+         and (rain_chance < 0 or rain_chance >= min_chance | float) }}
+  - action: irrigation_caddy.rain_delay
+    data:
+      until: "{{ today_at('23:59:00').strftime('%Y-%m-%d %H:%M:%S') }}"
+      reason: >-
+        Forecast {{ rain_mm }} mm{% if rain_chance >= 0 %}, {{ rain_chance | int }}% chance of rain{% endif %}
+  - choose: []
+    default: !input skipped_actions

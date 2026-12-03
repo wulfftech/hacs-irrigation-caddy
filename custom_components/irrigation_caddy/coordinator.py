@@ -6,14 +6,15 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, replace
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import raindelay
 from . import schedule as sched
 from .const import (
     COMMAND_SETTLE_SECONDS,
@@ -50,6 +51,11 @@ FILTER_RETRY_SECONDS = 120
 WRITE_SETTLE_SECONDS = 1.0
 READBACK_ATTEMPTS = 3
 READBACK_RETRY_SECONDS = 1.5
+# Switching the system on or off gets a longer wait: status.json can lag.
+SYSTEM_ATTEMPTS = 7
+SYSTEM_RETRY_SECONDS = 2.0
+# For this long after commanding the system, trust the command over status.json.
+SYSTEM_COMMAND_TRUST_SECONDS = 10
 _ZDUR_RE = re.compile(r"zDur\s*:\s*\[(.*?)\]", re.S)
 _DUR_ITEM_RE = re.compile(r"\{\s*hr\s*:\s*(\d+)\s*,\s*min\s*:\s*(\d+)\s*\}")
 
@@ -125,6 +131,9 @@ class IrrigationCaddyData:
     # FILTER_REFRESH_SECONDS.
     day_filters: dict[int, tuple[int, int]] = field(default_factory=dict)
 
+    # The active rain delay, if any (see raindelay.py).
+    rain_delay: "raindelay.RainDelay | None" = None
+
     def controller_tz(self) -> timezone:
         """The controller's local time as a fixed offset (its own clock rules)."""
         return timezone(timedelta(hours=self.timezone_hours + (1 if self.is_dst else 0)))
@@ -157,6 +166,16 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         self._filters: dict[int, tuple[int, int]] = {}
         self._filters_read_at: float = 0.0
         self._filters_attempt_at: float | None = None
+        # Rain delay, and where it is saved: anything with async_load/async_save
+        # (a Home Assistant Store). Set up by async_setup_entry before first use.
+        self.rain_delay: raindelay.RainDelay | None = None
+        self.delay_store = None
+        # Called with True when a delay ended but the controller can't be switched
+        # back on, and with False once that is over. Set by async_setup_entry.
+        self.restore_alert = None
+        self._alerting = False
+        self._unsub_expiry = None
+        self._last_command: tuple[float, bool] | None = None  # (monotonic, switched on)
 
         super().__init__(
             hass,
@@ -224,7 +243,16 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                 if isinstance(status, Exception):
                     # Fail fast: with the controller hung, four more 10 s timeouts
                     # would hold the lock (and every save behind it) for nothing.
+                    if self.rain_delay is not None and raindelay.restore_overdue(
+                        self.rain_delay, self._now(), False
+                    ):
+                        self._alert(True)
                     raise UpdateFailed(f"Error fetching status: {status}") from status
+                if self.rain_delay is not None and isinstance(status, dict):
+                    # Same lock as the status read, so the reading cannot be stale.
+                    status["allowRun"] = await self._tick_rain_delay(
+                        bool(status.get("allowRun", True))
+                    )
                 zone_names_raw = await self._guarded(self._get(ENDPOINT_ZONE_NAMES))
                 programs_raw = await self._guarded(self._get(ENDPOINT_PROGRAM_DATA))
                 settings_raw = await self._guarded(self._get(ENDPOINT_SETTINGS))
@@ -298,6 +326,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                     )
 
             data.day_filters = dict(self._filters)
+            data.rain_delay = self.rain_delay
             return data
 
         except UpdateFailed:
@@ -409,8 +438,159 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         Verified: stop=off sets allowRun=false. Use async_stop_zone() to
         merely halt the current watering without disabling the system.
         """
-        await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "off"})
+        async with self._lock:  # so a delay being set at the same moment sees this
+            await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "off"})
+            self._last_command = (time.monotonic(), False)
+            if self.rain_delay is not None and self.rain_delay.switched_off:
+                # A person switched the controller off: it is theirs now, and the
+                # end of the delay must not switch it back on.
+                await self._store_delay(replace(self.rain_delay, switched_off=False))
         await self._refresh_now()
+
+    # --- Rain delay ---------------------------------------------------------------
+
+    @staticmethod
+    def _now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    async def async_load_rain_delay(self) -> None:
+        if self.delay_store is not None:
+            self.rain_delay = raindelay.RainDelay.from_json(await self.delay_store.async_load())
+            self._arm_expiry()
+
+    def _disarm_expiry(self) -> None:
+        if self._unsub_expiry is not None:
+            self._unsub_expiry()
+            self._unsub_expiry = None
+
+    def _arm_expiry(self) -> None:
+        """Poll right when the delay ends, even if nothing else is making us poll."""
+        self._disarm_expiry()
+        if self.hass is None or self.rain_delay is None or self.rain_delay.until <= self._now():
+            return
+
+        async def _ended(_now) -> None:
+            self._unsub_expiry = None
+            await self.async_refresh()
+
+        self._unsub_expiry = async_track_point_in_utc_time(
+            self.hass, _ended, self.rain_delay.until + timedelta(seconds=1)
+        )
+
+    def _alert(self, failing: bool) -> None:
+        if failing != self._alerting and self.restore_alert is not None:
+            self._alerting = failing
+            self.restore_alert(failing)
+
+    async def _store_delay(self, delay: "raindelay.RainDelay | None") -> None:
+        self.rain_delay = delay
+        if delay is None:
+            self._alert(False)
+        self._arm_expiry()
+        if self.delay_store is not None:
+            await self.delay_store.async_save(delay.to_json() if delay else {})
+
+    async def _system_is_on(self) -> bool:
+        status = await self._get(ENDPOINT_STATUS)
+        return bool(status.get("allowRun", True))
+
+    async def _command_system(self, on: bool) -> None:
+        """Switch the controller on or off (lock held) and wait until it says so."""
+        if on:
+            await self._post(ENDPOINT_RUN_SPRINKLERS, {"run": "run"})
+        else:
+            await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "off"})
+        for attempt in range(SYSTEM_ATTEMPTS):
+            await asyncio.sleep(WRITE_SETTLE_SECONDS if attempt == 0 else SYSTEM_RETRY_SECONDS)
+            try:
+                if await self._system_is_on() == on:
+                    self._last_command = (time.monotonic(), on)
+                    return
+            except Exception as err:  # noqa: BLE001 — retried
+                _LOGGER.debug("Could not read status after switching the system: %s", err)
+        raise UpdateFailed(f"The controller has not confirmed it switched {'on' if on else 'off'}")
+
+    async def async_switch_system_on(self) -> None:
+        """Switch the controller on and confirm it (used when the integration is removed)."""
+        async with self._lock:
+            await self._command_system(True)
+
+    async def async_set_rain_delay(self, until: datetime, reason: str = "") -> "raindelay.RainDelay":
+        """Skip scheduled watering until ``until`` (tz-aware) by switching the controller off.
+
+        An active delay is only ever extended. The intention is saved before the
+        controller is touched: if the command fails half-way, the next polls put
+        things right (an "on" controller reads as an override and drops the delay).
+        """
+        raindelay.check_until(until, self._now())
+        try:
+            async with self._lock:
+                now = self._now()
+                try:
+                    on = await self._system_is_on()
+                except Exception as err:  # noqa: BLE001
+                    raise UpdateFailed(f"Could not reach the controller: {err}") from err
+                if self._last_command is not None:
+                    at, commanded = self._last_command
+                    if time.monotonic() - at < SYSTEM_COMMAND_TRUST_SECONDS:
+                        on = commanded  # status.json may not have caught up yet
+                old = self.rain_delay
+                if old is not None and old.until > now:
+                    until = max(until, old.until)
+                    reason = reason or old.reason
+                delay = raindelay.RainDelay(
+                    until=until,
+                    switched_off=on or bool(old and old.switched_off),
+                    set_at=now,
+                    reason=reason,
+                )
+                await self._store_delay(delay)
+                if on:
+                    await self._command_system(False)
+        finally:
+            await self._refresh_now()
+        return delay
+
+    async def async_cancel_rain_delay(self) -> bool:
+        """End the delay now, switching the controller back on if the delay switched it off.
+
+        Returns False if there was no delay. If the controller cannot be switched
+        on the delay is kept, so it is still retried when it ends.
+        """
+        try:
+            async with self._lock:
+                delay = self.rain_delay
+                if delay is None:
+                    return False
+                if delay.switched_off:
+                    await self._command_system(True)
+                await self._store_delay(None)
+        finally:
+            await self._refresh_now()
+        return True
+
+    async def _tick_rain_delay(self, system_on: bool) -> bool:
+        """Apply the delay's rules during a poll (lock held); returns whether the system is on."""
+        delay = self.rain_delay
+        if delay is None:
+            return system_on
+        action = raindelay.decide(delay, self._now(), system_on)
+        if action == raindelay.KEEP:
+            return system_on
+        if action == raindelay.OVERRIDDEN:
+            _LOGGER.warning("The controller was switched on during a rain delay; ending the delay")
+        if action != raindelay.RESTORE:
+            await self._store_delay(None)
+            return system_on
+        try:
+            await self._command_system(True)
+        except Exception as err:  # noqa: BLE001 — keep the delay and try again next poll
+            _LOGGER.warning("Rain delay ended but the controller could not be switched on yet: %s", err)
+            if raindelay.restore_overdue(delay, self._now(), system_on):
+                self._alert(True)
+            return system_on
+        await self._store_delay(None)
+        return True
 
     # --- Schedules ---------------------------------------------------------------
     #
@@ -594,9 +774,14 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
 
     async def async_enable_system(self) -> None:
         """Re-enable the system (System ON button in web UI)."""
-        await self._post(ENDPOINT_RUN_SPRINKLERS, {"run": "run"})
+        async with self._lock:
+            await self._post(ENDPOINT_RUN_SPRINKLERS, {"run": "run"})
+            self._last_command = (time.monotonic(), True)
+            if self.rain_delay is not None:
+                await self._store_delay(None)  # switching it on is overriding the delay
         await self._refresh_now()
 
     async def async_close(self) -> None:
+        self._disarm_expiry()
         if self._session and not self._session.closed:
             await self._session.close()

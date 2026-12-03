@@ -38,7 +38,11 @@ def _stub_homeassistant():
     mod("homeassistant")
     mod("homeassistant.core", HomeAssistant=object)
     mod("homeassistant.helpers")
-    mod("homeassistant.helpers.event", async_call_later=lambda *a, **k: None)
+    mod(
+        "homeassistant.helpers.event",
+        async_call_later=lambda *a, **k: None,
+        async_track_point_in_utc_time=lambda *a, **k: (lambda: None),
+    )
     mod(
         "homeassistant.helpers.update_coordinator",
         DataUpdateCoordinator=DataUpdateCoordinator,

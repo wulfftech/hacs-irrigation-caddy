@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 
-from homeassistant.components import frontend
+from homeassistant.components import frontend, persistent_notification
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
@@ -12,9 +13,11 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from . import schedule as sched
+from . import raindelay, schedule as sched
 from . import ws_api
 from .access import edit_allowed, resolve
 from .const import (
@@ -37,9 +40,23 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.BINARY_SENSOR,
     Platform.NUMBER,
+    Platform.CALENDAR,
 ]
 
 SERVICE_SET_PROGRAM = "set_program"
+SERVICE_RAIN_DELAY = "rain_delay"
+SERVICE_CANCEL_RAIN_DELAY = "cancel_rain_delay"
+
+RAIN_DELAY_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Exclusive("hours", "end"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=168)),
+            vol.Exclusive("until", "end"): cv.datetime,
+            vol.Optional("reason"): cv.string,
+        }
+    ),
+    cv.has_at_least_one_key("hours", "until"),
+)
 
 # Setup happens exclusively via config entries; async_setup exists only to
 # register domain services.
@@ -76,11 +93,60 @@ SET_PROGRAM_SCHEMA = vol.Schema(
 )
 
 
+def _delay_store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
+    return Store(hass, 1, f"{DOMAIN}.rain_delay.{entry.entry_id}")
+
+
+def _notify(hass: HomeAssistant, key: str, message: str) -> None:
+    persistent_notification.async_create(
+        hass, message, title="Irrigation Caddy", notification_id=f"{DOMAIN}_{key}"
+    )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Removing the integration mid-delay must not leave the controller switched off."""
+    store = _delay_store(hass, entry)
+    delay = raindelay.RainDelay.from_json(await store.async_load())
+    if delay is not None and delay.switched_off:
+        coordinator = IrrigationCaddyCoordinator(
+            hass, entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT)
+        )
+        try:
+            await coordinator.async_switch_system_on()
+        except Exception:  # noqa: BLE001
+            _notify(
+                hass,
+                "removed_while_delayed",
+                "The integration was removed during a rain delay and the controller could not be "
+                "switched back on. Switch it on at the controller, or nothing will water.",
+            )
+        finally:
+            await coordinator.async_close()
+    await store.async_remove()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
 
     coordinator = IrrigationCaddyCoordinator(hass, host, port)
+    # Loaded before the first poll, so a delay that ended while HA was down is
+    # applied straight away.
+    coordinator.delay_store = _delay_store(hass, entry)
+
+    def restore_alert(failing: bool) -> None:
+        if failing:
+            _notify(
+                hass,
+                "restore_failed",
+                "A rain delay has ended but the controller could not be switched back on, so "
+                "scheduled watering is not running. Check the controller; Home Assistant keeps trying.",
+            )
+        else:
+            persistent_notification.async_dismiss(hass, f"{DOMAIN}_restore_failed")
+
+    coordinator.restore_alert = restore_alert
+    await coordinator.async_load_rain_delay()
 
     try:
         await coordinator.async_config_entry_first_refresh()
@@ -235,6 +301,34 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
     hass.services.async_register(
         DOMAIN, SERVICE_SET_PROGRAM, handle_set_program, schema=SET_PROGRAM_SCHEMA
+    )
+
+    async def handle_rain_delay(call: ServiceCall) -> None:
+        _, coordinator = resolve(hass)
+        if "hours" in call.data:
+            until = dt_util.utcnow() + timedelta(hours=call.data["hours"])
+        else:
+            until = dt_util.as_utc(call.data["until"])  # a time without a zone is HA's local time
+        try:
+            await coordinator.async_set_rain_delay(until, call.data.get("reason", ""))
+        except Exception as err:
+            # An automation that fails here is easy to miss, and watering goes ahead.
+            _notify(hass, "delay_failed", f"A rain delay could not be set, so watering may run: {err}")
+            raise HomeAssistantError(f"Could not set the rain delay: {err}") from err
+        persistent_notification.async_dismiss(hass, f"{DOMAIN}_delay_failed")
+
+    async def handle_cancel_rain_delay(call: ServiceCall) -> None:
+        _, coordinator = resolve(hass)
+        try:
+            await coordinator.async_cancel_rain_delay()
+        except Exception as err:
+            raise HomeAssistantError(f"Could not end the rain delay: {err}") from err
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_RAIN_DELAY, handle_rain_delay, schema=RAIN_DELAY_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_CANCEL_RAIN_DELAY, handle_cancel_rain_delay, schema=vol.Schema({})
     )
 
     return True
