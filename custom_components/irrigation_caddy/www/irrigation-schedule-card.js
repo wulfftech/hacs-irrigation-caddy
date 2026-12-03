@@ -34,6 +34,8 @@
     system_off: "The controller is switched off, so nothing will run.",
     rain_sensor: "The rain sensor is wet, so scheduled runs are skipped.",
     nothing_scheduled: "Nothing is scheduled: check the days and zone times.",
+    rain_delay: "A rain delay is active.",
+    restore_failed: "A rain delay ended but the controller could not be switched back on. Check the controller.",
     unknown: "Waiting for the controller to report this program.",
   };
   const BIG_ZONE_CHANGE = 20; // minutes: a change this large asks for a second confirmation
@@ -232,6 +234,8 @@
         : v.enabled ? `<span class="pill on">Enabled</span>` : `<span class="pill">Disabled</span>`;
       const reason = !v.will_run && REASONS[v.reason] && v.reason !== "disabled" ? `<div class="banner">${esc(REASONS[v.reason])}</div>` : "";
       const next = v.next_run ? `<div class="row"><span class="label">Next run</span><div>${esc(formatRun(v.next_run))}</div></div>` : "";
+      const delayed = v.rain_delay_until
+        ? `<div class="banner">Rain delay until ${esc(formatRun(v.rain_delay_until))}: runs before then are skipped.</div>` : "";
       const filter = { even: "every even date", odd: "every odd date", every_n: `every ${v.every_n} days` }[v.day_filter];
       const days = DAYS.map(([k, l]) => `<span class="chip ${v.days.includes(k) ? "on" : "off"}">${l}</span>`).join("");
       const starts = v.slots.filter((s, i) => s.armed || s.time !== "00:00" || i === 0)
@@ -242,7 +246,7 @@
         ? `<p class="muted">Next run follows the controller's calendar rules for date filters and has not been checked against its scheduler.</p>` : "";
       return `
         <div class="head"><h2>${esc(this._title)}</h2>${pill}</div>
-        ${reason}${next}
+        ${delayed}${reason}${next}
         <div class="row"><span class="label">Days${filter ? ` · ${esc(filter)}` : ""}</span><div class="chips">${days}</div></div>
         <div class="row"><span class="label">Start times</span><div class="chips">${starts}</div></div>
         <div class="row"><span class="label">Zones · ${v.total_minutes} min in total</span>${zones}</div>

@@ -1,11 +1,15 @@
 """Button entities for Irrigation Caddy — momentary run/stop commands."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_PROGRAMS
 from .coordinator import IrrigationCaddyCoordinator
@@ -25,6 +29,8 @@ async def async_setup_entry(
         entities.append(IrrigationCaddyProgramRunButton(coordinator, entry, program))
 
     entities.append(IrrigationCaddyRunNowRepeatButton(coordinator, entry))
+    entities.append(IrrigationCaddyRainDelayButton(coordinator, entry))
+    entities.append(IrrigationCaddyCancelRainDelayButton(coordinator, entry))
 
     async_add_entities(entities)
 
@@ -93,3 +99,43 @@ class IrrigationCaddyRunNowRepeatButton(CoordinatorEntity[IrrigationCaddyCoordin
 
     async def async_press(self) -> None:
         await self.coordinator.async_run_now_repeat()
+
+
+class IrrigationCaddyRainDelayButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
+    """Skip scheduled watering for the next 24 hours."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Rain Delay 24 Hours"
+    _attr_icon = "mdi:weather-pouring"
+
+    def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_rain_delay_24h"
+        self._attr_device_info = programs_device_info(entry)
+
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.async_set_rain_delay(
+                dt_util.utcnow() + timedelta(hours=24), "Set from Home Assistant"
+            )
+        except Exception as err:
+            raise HomeAssistantError(f"Could not set the rain delay: {err}") from err
+
+
+class IrrigationCaddyCancelRainDelayButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
+    """End the active rain delay now."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Cancel Rain Delay"
+    _attr_icon = "mdi:weather-partly-cloudy"
+
+    def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_rain_delay_cancel"
+        self._attr_device_info = programs_device_info(entry)
+
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.async_cancel_rain_delay()
+        except Exception as err:
+            raise HomeAssistantError(f"Could not end the rain delay: {err}") from err

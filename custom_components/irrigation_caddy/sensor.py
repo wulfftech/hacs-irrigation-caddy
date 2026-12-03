@@ -1,6 +1,7 @@
 """Sensor entities for Irrigation Caddy."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -17,7 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, MAX_PROGRAMS, MAX_ZONES, RUN_NOW_PROGRAM
 from .coordinator import IrrigationCaddyCoordinator
 from .device_info import programs_device_info, system_device_info
-from .view import schedule_view
+from .view import next_watering, schedule_view
 
 
 async def async_setup_entry(
@@ -29,6 +30,8 @@ async def async_setup_entry(
     entities: list[SensorEntity] = [
         IrrigationCaddyActiveZoneSensor(coordinator, entry),
         IrrigationCaddyActiveProgramSensor(coordinator, entry),
+        IrrigationCaddyNextWateringSensor(coordinator, entry),
+        IrrigationCaddyRainDelaySensor(coordinator, entry),
         IrrigationCaddyRunNowSensor(coordinator, entry),
         IrrigationCaddyZoneTimeRemainingSensor(coordinator, entry),
         IrrigationCaddyProgramTimeRemainingSensor(coordinator, entry),
@@ -264,3 +267,63 @@ class IrrigationCaddyProgramTimeRemainingSensor(CoordinatorEntity[IrrigationCadd
         if not self.coordinator.data:
             return 0
         return self.coordinator.data.prog_sec_left
+
+
+class IrrigationCaddyNextWateringSensor(CoordinatorEntity[IrrigationCaddyCoordinator], SensorEntity):
+    """When the next scheduled watering starts, across all three programs.
+
+    ``will_run`` is false (with a ``reason``) when the controller is switched off
+    or its rain sensor is wet: the time is still shown, the run will not happen.
+    """
+
+    _attr_has_entity_name = True
+    _attr_name = "Next Watering"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:calendar-arrow-right"
+
+    def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_next_watering"
+        self._attr_device_info = programs_device_info(entry)
+
+    @property
+    def native_value(self) -> datetime | None:
+        if not self.coordinator.data:
+            return None
+        return next_watering(self.coordinator.data)["start"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        if not self.coordinator.data:
+            return {}
+        upcoming = next_watering(self.coordinator.data)
+        return {
+            key: upcoming[key]
+            for key in ("program", "zones", "total_minutes", "will_run", "reason", "rain_delay_until")
+        }
+
+
+class IrrigationCaddyRainDelaySensor(CoordinatorEntity[IrrigationCaddyCoordinator], SensorEntity):
+    """When the active rain delay ends; unknown when there is none."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Rain Delay Until"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:weather-pouring"
+
+    def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_rain_delay_until"
+        self._attr_device_info = programs_device_info(entry)
+
+    @property
+    def native_value(self) -> datetime | None:
+        delay = self.coordinator.data.rain_delay if self.coordinator.data else None
+        return delay.until if delay else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        delay = self.coordinator.data.rain_delay if self.coordinator.data else None
+        if delay is None:
+            return {"active": False}
+        return {"active": True, "reason": delay.reason, "will_switch_back_on": delay.switched_off}
