@@ -1,7 +1,7 @@
 DOMAIN = "irrigation_caddy"
 
 # Keep in step with manifest.json (a test checks). Used to cache-bust the card file.
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 CARD_URL = "/irrigation_caddy/irrigation-schedule-card.js"
 
 DEFAULT_PORT = 80
