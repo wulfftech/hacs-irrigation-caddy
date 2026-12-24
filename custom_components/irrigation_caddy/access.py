@@ -9,7 +9,11 @@ from .coordinator import IrrigationCaddyCoordinator
 
 
 def resolve(hass: HomeAssistant, entry_id: str | None = None) -> tuple[str, IrrigationCaddyCoordinator]:
-    """The (entry_id, coordinator) a request is for: the named entry, else the first one."""
+    """The (entry_id, coordinator) a request is for: the named entry, else the only one.
+
+    With more than one controller set up, an unnamed one is refused rather than
+    guessed, even while some of them are not loaded.
+    """
     coordinators = hass.data.get(DOMAIN, {})
     if not coordinators:
         raise HomeAssistantError("No Irrigation Caddy is configured")
@@ -17,8 +21,13 @@ def resolve(hass: HomeAssistant, entry_id: str | None = None) -> tuple[str, Irri
         if entry_id not in coordinators:
             raise HomeAssistantError(f"Irrigation Caddy entry {entry_id} is not loaded")
         return entry_id, coordinators[entry_id]
-    first = next(iter(coordinators))
-    return first, coordinators[first]
+    configured = [e for e in hass.config_entries.async_entries(DOMAIN) if not e.disabled_by]
+    if len(configured) > 1 or len(coordinators) > 1:
+        raise HomeAssistantError(
+            "More than one Irrigation Caddy is set up: choose one with config_entry_id"
+        )
+    only = next(iter(coordinators))
+    return only, coordinators[only]
 
 
 def edit_allowed(hass: HomeAssistant, entry_id: str, is_admin: bool | None) -> bool:

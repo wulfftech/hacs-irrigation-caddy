@@ -14,6 +14,13 @@ blueprint:
       selector:
         entity:
           domain: weather
+    controller:
+      name: Controller
+      description: Needed when more than one Irrigation Caddy is set up.
+      default: ""
+      selector:
+        config_entry:
+          integration: irrigation_caddy
     min_rain_mm:
       name: Rain needed
       description: >-
@@ -64,6 +71,7 @@ max_exceeded: silent
 
 variables:
   weather: !input weather_entity
+  controller_id: !input controller
   min_mm: !input min_rain_mm
   min_chance: !input min_probability
 
@@ -101,10 +109,22 @@ actions:
     value_template: >-
       {{ today_index >= 0 and rain_mm >= min_mm | float
          and (rain_chance < 0 or rain_chance >= min_chance | float) }}
-  - action: irrigation_caddy.rain_delay
-    data:
-      until: "{{ today_at('23:59:00').strftime('%Y-%m-%d %H:%M:%S') }}"
-      reason: >-
-        Forecast {{ rain_mm }} mm{% if rain_chance >= 0 %}, {{ rain_chance | int }}% chance of rain{% endif %}
+  # Two calls so that integration versions without config_entry_id keep working.
+  - if:
+      - condition: template
+        value_template: "{{ controller_id | length > 0 }}"
+    then:
+      - action: irrigation_caddy.rain_delay
+        data:
+          config_entry_id: !input controller
+          until: "{{ today_at('23:59:00').strftime('%Y-%m-%d %H:%M:%S') }}"
+          reason: >-
+            Forecast {{ rain_mm }} mm{% if rain_chance >= 0 %}, {{ rain_chance | int }}% chance of rain{% endif %}
+    else:
+      - action: irrigation_caddy.rain_delay
+        data:
+          until: "{{ today_at('23:59:00').strftime('%Y-%m-%d %H:%M:%S') }}"
+          reason: >-
+            Forecast {{ rain_mm }} mm{% if rain_chance >= 0 %}, {{ rain_chance | int }}% chance of rain{% endif %}
   - choose: []
     default: !input skipped_actions

@@ -167,6 +167,10 @@
       "name": "Set program schedule",
       "description": "Create or update a watering program's schedule on the Irrigation Caddy. Any field that is omitted keeps its current value. The first start slot is always on. Saving is refused while the program is running.",
       "fields": {
+        "config_entry_id": {
+          "name": "Controller",
+          "description": "Needed when more than one Irrigation Caddy is set up."
+        },
         "program": {
           "name": "Program",
           "description": "The program number to edit (1-3)."
@@ -201,6 +205,10 @@
       "name": "Set rain delay",
       "description": "Skip scheduled watering until a time, by switching the controller off and back on afterwards. Give either hours or until. An active delay is only extended.",
       "fields": {
+        "config_entry_id": {
+          "name": "Controller",
+          "description": "Needed when more than one Irrigation Caddy is set up."
+        },
         "hours": {
           "name": "Hours",
           "description": "How long to skip watering for."
@@ -217,7 +225,13 @@
     },
     "cancel_rain_delay": {
       "name": "Cancel rain delay",
-      "description": "End the rain delay now, switching the controller back on if the delay switched it off."
+      "description": "End the rain delay now, switching the controller back on if the delay switched it off.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Controller",
+          "description": "Needed when more than one Irrigation Caddy is set up."
+        }
+      }
     }
   }
 }

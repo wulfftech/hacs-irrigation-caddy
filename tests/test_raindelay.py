@@ -387,7 +387,11 @@ def test_blueprint_defaults():
     assert inputs["min_rain_mm"]["default"] == 5 and inputs["min_probability"]["default"] == 60
     used = {v.split()[1] for v in _strings(bp) if v.startswith("!input ")}
     assert used == set(inputs)  # every input is declared and used
-    assert any(a.get("action") == "irrigation_caddy.rain_delay" for a in bp["actions"])
+    # One rain_delay call with a chosen controller, one without: only the key differs.
+    choice = next(a for a in bp["actions"] if "if" in a)
+    (named,), (plain,) = choice["then"], choice["else"]
+    assert named["action"] == plain["action"] == "irrigation_caddy.rain_delay"
+    assert named["data"] == {"config_entry_id": "!input controller", **plain["data"]}
 
 
 def _strings(node):
