@@ -13,7 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import schedule as sched
 from .const import DOMAIN, MAX_PROGRAMS, OPTIMISTIC_TIMEOUT_SECONDS
-from .coordinator import IrrigationCaddyCoordinator
+from .coordinator import IrrigationCaddyCoordinator, describe_failure
 from .device_info import programs_device_info, run_now_device_info, system_device_info
 from .options import run_now_max, zone_duration
 
@@ -65,6 +65,11 @@ class IrrigationCaddyZoneSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], S
         # status.json, and without this the switch would snap straight back.
         self._commanded: bool | None = None
         self._commanded_until: float = 0.0
+
+    @property
+    def available(self) -> bool:
+        # A failed poll must not make "off" uncallable; the request itself fails.
+        return True
 
     @property
     def name(self) -> str:
@@ -120,23 +125,23 @@ class IrrigationCaddyZoneSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], S
         self._hold(True)
         try:
             await self.coordinator.async_run_zone(self._zone, self._duration())
-        except Exception:
-            self._release()
-            raise
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        if not self._device_says_on:
-            # Another zone (or nothing) is watering — stopping here would kill
-            # someone else's run. Just drop any stale commanded state.
+        except Exception as err:
             self._release()
             self.async_write_ha_state()
-            return
+            raise HomeAssistantError(
+                f"Could not start zone {self._zone}: {describe_failure(err)}"
+            ) from err
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
         self._hold(False)
         try:
-            await self.coordinator.async_stop_zone()
-        except Exception:
+            await self.coordinator.async_stop_zone_switch(self._zone)
+        except Exception as err:
             self._release()
-            raise
+            self.async_write_ha_state()
+            raise HomeAssistantError(
+                f"Could not stop zone {self._zone}, check the controller: {describe_failure(err)}"
+            ) from err
 
 
 class IrrigationCaddySystemSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], SwitchEntity):
@@ -153,6 +158,11 @@ class IrrigationCaddySystemSwitch(CoordinatorEntity[IrrigationCaddyCoordinator],
         self._attr_unique_id = f"{entry.entry_id}_system"
 
     @property
+    def available(self) -> bool:
+        # A failed poll must not make "off" uncallable; the request itself fails.
+        return True
+
+    @property
     def device_info(self):
         fw = self.coordinator.data.firmware_version if self.coordinator.data else ""
         return system_device_info(self.coordinator.host, self.coordinator.port, self._entry, fw)
@@ -164,10 +174,22 @@ class IrrigationCaddySystemSwitch(CoordinatorEntity[IrrigationCaddyCoordinator],
         return self.coordinator.data.allow_run
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.coordinator.async_enable_system()
+        try:
+            await self.coordinator.async_enable_system()
+        except Exception as err:
+            self.async_write_ha_state()
+            raise HomeAssistantError(
+                f"Could not switch the system on: {describe_failure(err)}"
+            ) from err
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.coordinator.async_stop_all()
+        try:
+            await self.coordinator.async_stop_all()
+        except Exception as err:
+            self.async_write_ha_state()
+            raise HomeAssistantError(
+                f"Could not switch the system off, check the controller: {describe_failure(err)}"
+            ) from err
 
 
 class IrrigationCaddyProgramEnableSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], SwitchEntity):

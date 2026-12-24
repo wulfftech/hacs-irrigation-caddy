@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_PROGRAMS
-from .coordinator import IrrigationCaddyCoordinator
+from .coordinator import IrrigationCaddyCoordinator, describe_failure
 from .device_info import programs_device_info, system_device_info
 
 
@@ -53,8 +53,18 @@ class IrrigationCaddyStopButton(CoordinatorEntity[IrrigationCaddyCoordinator], B
         fw = coordinator.data.firmware_version if coordinator.data else ""
         self._attr_device_info = system_device_info(coordinator.host, coordinator.port, entry, fw)
 
+    @property
+    def available(self) -> bool:
+        # A failed poll must not make "stop" uncallable; the request itself fails.
+        return True
+
     async def async_press(self) -> None:
-        await self.coordinator.async_stop_zone()
+        try:
+            await self.coordinator.async_stop_zone()
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not stop watering, check the controller: {describe_failure(err)}"
+            ) from err
 
 
 class IrrigationCaddyProgramRunButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
@@ -77,7 +87,12 @@ class IrrigationCaddyProgramRunButton(CoordinatorEntity[IrrigationCaddyCoordinat
         self._attr_device_info = programs_device_info(entry)
 
     async def async_press(self) -> None:
-        await self.coordinator.async_run_program(self._program)
+        try:
+            await self.coordinator.async_run_program(self._program)
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not start program {self._program}: {describe_failure(err)}"
+            ) from err
 
 
 class IrrigationCaddyRunNowRepeatButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
@@ -98,7 +113,12 @@ class IrrigationCaddyRunNowRepeatButton(CoordinatorEntity[IrrigationCaddyCoordin
         self._attr_device_info = programs_device_info(entry)
 
     async def async_press(self) -> None:
-        await self.coordinator.async_run_now_repeat()
+        try:
+            await self.coordinator.async_run_now_repeat()
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not repeat the last Run Now: {describe_failure(err)}"
+            ) from err
 
 
 class IrrigationCaddyRainDelayButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
