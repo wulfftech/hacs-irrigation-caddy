@@ -14,8 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def init():
     name = "irrigation_caddy.setup_under_test"  # __init__.py, inside the blank test package
+    # Not as a package: its relative imports must give the same modules the other tests use.
     spec = importlib.util.spec_from_file_location(
-        name, ROOT / "custom_components" / "irrigation_caddy" / "__init__.py")
+        name, ROOT / "custom_components" / "irrigation_caddy" / "__init__.py",
+        submodule_search_locations=None)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
