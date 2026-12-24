@@ -45,7 +45,8 @@ def test_all_platforms_load_and_read_the_controller(make):
             assert e["e1_run_now_state"].native_value == "running"
             assert e["e1_program_1_state"].native_value == "disabled"
             assert e["e1_program_2_enable"].is_on is True
-            assert e["e1_next_watering"].native_value.hour == 7
+            # program 2 starts at 07:00 and 15:00; which one is next depends on the time of day
+            assert e["e1_next_watering"].native_value.hour in (7, 15)
             assert e["e1_next_watering"].extra_state_attributes["program"] == 2
             assert e["e1_rain_delay_until"].native_value is None
             assert e["e1_zone_3_duration"].native_value == 10
