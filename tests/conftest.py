@@ -111,6 +111,24 @@ def _stub_homeassistant_setup():
         return value
 
     mod("homeassistant.components")
+    def plain(name, *members):
+        return type(name, (), {m: m.lower() for m in members})
+
+    mod(
+        "homeassistant.components.sensor",
+        SensorEntity=plain("SensorEntity"),
+        SensorDeviceClass=plain("SensorDeviceClass", "DURATION", "TIMESTAMP"),
+        SensorStateClass=plain("SensorStateClass", "MEASUREMENT"),
+    )
+    mod(
+        "homeassistant.components.binary_sensor",
+        BinarySensorEntity=plain("BinarySensorEntity"),
+        BinarySensorDeviceClass=plain("BinarySensorDeviceClass", "RUNNING", "MOISTURE"),
+    )
+    mod("homeassistant.components.number", NumberEntity=plain("NumberEntity"),
+        NumberMode=plain("NumberMode", "SLIDER"))
+    mod("homeassistant.components.calendar", CalendarEntity=plain("CalendarEntity"),
+        CalendarEvent=types.SimpleNamespace)
     mod("homeassistant.components.frontend", add_extra_js_url=lambda hass, url: None)
     mod(
         "homeassistant.components.persistent_notification",
@@ -130,6 +148,7 @@ def _stub_homeassistant_setup():
         "homeassistant.const",
         CONF_HOST="host",
         CONF_PORT="port",
+        UnitOfTime=types.SimpleNamespace(SECONDS="s", MINUTES="min"),
         Platform=types.SimpleNamespace(
             SWITCH="switch", BUTTON="button", SENSOR="sensor", BINARY_SENSOR="binary_sensor",
             NUMBER="number", CALENDAR="calendar",

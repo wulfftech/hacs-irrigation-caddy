@@ -18,6 +18,7 @@ class Controls(FakeController):
     def __init__(self):
         super().__init__()
         self.commands: list[str] = []
+        self.run_forms: list[dict] = []  # Run Now and Run Program submissions
         self.lag = False             # status.json does not show a new run yet
         self.ignore_commands = False  # answers 200 without acting
         self.fail_run = False        # starts the run, but the reply is lost
@@ -41,6 +42,7 @@ class Controls(FakeController):
             self.apply(form)
             self._posted = True
             return web.Response(text="done")
+        self.run_forms.append(form)
         zones = [z for z in range(1, 10) if form[f"z{z}durMin"] != "0" or form[f"z{z}durHr"] != "0"]
         self.commands.append(f"zone {zones[0]}")
         if not self.lag and not self.ignore_commands:
@@ -65,6 +67,7 @@ class Controls(FakeController):
         return web.Response(text="done")
 
     async def h_program(self, request):
+        self.run_forms.append(dict(await request.post()))
         self.commands.append("program")
         return web.Response(text="done")
 
