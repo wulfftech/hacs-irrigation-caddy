@@ -65,6 +65,8 @@ _DUR_ITEM_RE = re.compile(r"\{\s*hr\s*:\s*(\d+)\s*,\s*min\s*:\s*(\d+)\s*\}")
 # than a number (js/program.js branches on it to hide the schedule fields).
 RUN_NOW_LABEL = "Run Now"
 
+ALL_ZONES = frozenset(range(1, MAX_ZONES + 1))
+
 # Why a run or a switch-on that was still waiting for its turn was not sent.
 SUPERSEDED = "Not sent: a stop was asked for after this command"
 
@@ -456,12 +458,27 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         Verified payload from the web UI's Run Now button (js/program.js).
         The device reports this run as progNumber=4 in status.json.
         """
-        await self._send_run(ENDPOINT_RUN_PROGRAM, {
+        # Which zones the program waters is only known from a fresh read, so every
+        # zone counts as commanded unless that read succeeds.
+        run = await self._send_run(ENDPOINT_RUN_PROGRAM, {
             "pgmNum": str(program),
             "doProgram": "1",
             "runNow": "true",
             "time": str(int(time.time() * 1000)),
-        })
+        }, ALL_ZONES)
+        zones = await self._program_zones(program)
+        if run == self._runs and self._commanded_zones:  # not overtaken or stopped meanwhile
+            self._commanded_zones = zones
+
+    async def _program_zones(self, program: int) -> frozenset:
+        """The zones a program waters, read now; every zone if that can't be told."""
+        try:
+            programs = await self._get(ENDPOINT_PROGRAM_DATA)
+            minutes = sched.from_device(programs[program - 1]).durations
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not read the zones of program %s: %s", program, err)
+            return ALL_ZONES
+        return frozenset(zone for zone, m in enumerate(minutes, 1) if m) or ALL_ZONES
 
     async def async_run_zone(self, zone: int, duration_minutes: int) -> None:
         """Run a single zone via the Run Now mechanism (pgmNum=4).
@@ -515,8 +532,11 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         )
         await self._send_run(ENDPOINT_SAVE_PROGRAM, payload, zones)
 
-    async def _send_run(self, endpoint: str, payload: dict, zones: frozenset = frozenset()) -> None:
-        """POST a run command. It is dropped if a stop is asked for while it waits."""
+    async def _send_run(self, endpoint: str, payload: dict, zones: frozenset) -> int:
+        """POST a run command. It is dropped if a stop is asked for while it waits.
+
+        Returns its number, to compare with self._runs.
+        """
         self._runs += 1
         run = self._runs
         # Counted as commanded before the POST: one whose reply is lost may still
@@ -534,6 +554,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         finally:
             self._run_sent_at = time.monotonic()
             await self._refresh_now()
+        return run
 
     async def async_stop_zone(self) -> None:
         """Stop the currently active zone only (system stays enabled).
@@ -544,23 +565,24 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         await self._stop_watering(self._runs)
 
     async def async_stop_zone_switch(self, zone: int) -> None:
-        """A zone switch was turned off: stop, unless there is provably nothing to stop.
+        """A zone switch was turned off: stop, unless another zone is the one watering.
 
-        The stop is sent if the last run command may have started this zone, or
-        if a fresh status read names it or fails. The polled data is never used
-        to skip it: it is up to 30 s old, and status.json itself lags a run.
+        No stop is sent only when the last run command cannot have started this
+        zone and a fresh status read shows a different zone watering. A reading of
+        "idle" proves nothing, because status.json lags a run. The polled data is
+        never used to skip it: it is up to 30 s old.
         """
         self._stops[zone] += 1
         runs = self._runs
         if zone not in self._commanded_zones:
             try:
                 status = await self._get(ENDPOINT_STATUS, urgent=True)
-                named = int(status["zoneNumber"]) == zone
+                elsewhere = bool(status["running"]) and int(status["zoneNumber"]) not in (0, zone)
             except Exception as err:  # noqa: BLE001 — unknown, so stop
                 _LOGGER.debug("Could not read status before stopping zone %s: %s", zone, err)
-                named = True
-            if not named:
-                # Another zone (or nothing) is watering: leave that run alone.
+                elsewhere = False
+            if elsewhere:
+                # Leave that run alone.
                 await self._refresh_now()
                 return
         await self._stop_watering(runs)

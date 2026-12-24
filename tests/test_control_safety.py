@@ -245,6 +245,54 @@ def test_repeating_run_now_counts_as_commanding_its_zones(make, switch):
     run(go())
 
 
+# --- A zone off right after Run Program ------------------------------------------
+
+
+@pytest.mark.parametrize("watering", [0, 5])
+def test_off_after_run_program_before_status_catches_up_sends_the_stop(make, switch, button, watering):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            if watering:
+                ctl.water(watering)  # status.json still shows the run being replaced
+            await button.IrrigationCaddyProgramRunButton(c, Entry(), 2).async_press()
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["program", "stop=active"]
+    run(go())
+
+
+def test_off_for_a_zone_the_run_program_does_not_water_leaves_it_alone(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            await c.async_run_program(2)  # zones 1 and 3
+            ctl.water(1)
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 5).async_turn_off()
+            assert ctl.commands == ["program"]
+    run(go())
+
+
+def test_every_zone_counts_when_the_program_cannot_be_read(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.fail.add("/programData.json")
+            await c.async_run_program(2)
+            ctl.water(1)
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 5).async_turn_off()
+            assert ctl.commands == ["program", "stop=active"]
+    run(go())
+
+
+def test_off_sends_the_stop_when_status_shows_nothing_watering(make, switch):
+    async def go():
+        ctl = Controls()  # a run started elsewhere may not show in status.json yet
+        async with make(ctl) as c:
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["stop=active"]
+    run(go())
+
+
 # --- R3: one request at a time, stops first -----------------------------------
 
 
