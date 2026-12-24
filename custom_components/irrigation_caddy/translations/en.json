@@ -8,6 +8,13 @@
           "host": "Host / IP address",
           "port": "Port (default 80)"
         }
+      },
+      "reconfigure": {
+        "title": "Controller address",
+        "data": {
+          "host": "Host / IP address",
+          "port": "Port (default 80)"
+        }
       }
     },
     "error": {
@@ -15,7 +22,8 @@
       "unknown": "Unexpected error. Check the logs for details."
     },
     "abort": {
-      "already_configured": "This Irrigation Caddy is already configured."
+      "already_configured": "This Irrigation Caddy is already configured.",
+      "reconfigure_successful": "Address updated."
     }
   },
   "options": {
