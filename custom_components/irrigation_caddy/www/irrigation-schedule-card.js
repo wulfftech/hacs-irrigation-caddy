@@ -55,6 +55,9 @@
 
   // --- draft <-> schedule -------------------------------------------------------------------
 
+  // A date filter on only some days: the card can keep that but not rebuild it (schedule.is_advanced).
+  const isAdvanced = (schedule) => schedule.day_filter !== "none" && schedule.days.length !== DAYS.length;
+
   // The editable form as a flat map, so changes can be compared and re-applied field by field.
   function toFlat(schedule, advanced) {
     const f = {
@@ -474,10 +477,15 @@
       if (res.error === "conflict") {
         // Someone changed it on the controller meanwhile: show the new values, keep only this user's edits.
         const oldBase = this._base;
-        const liveBase = toFlat(res.live, !!(this._meta.view && this._meta.view.advanced));
+        const advanced = isAdvanced(res.live);
+        this._meta.view = { ...this._meta.view, advanced };
+        const liveBase = toFlat(res.live, advanced);
         const next = JSON.parse(JSON.stringify(liveBase));
         Object.keys(this._draft).forEach((k) => { if (!same(this._draft[k], oldBase[k])) next[k] = this._draft[k]; });
-        if (next.day_mode === "keep" && !(this._meta.view && this._meta.view.advanced)) next.day_mode = liveBase.day_mode;
+        // Mode, days and interval are one choice: an edit to any of them keeps all three.
+        const dayKeys = ["day_mode", "days", "every_n"];
+        if (dayKeys.some((k) => !same(this._draft[k], oldBase[k]))) dayKeys.forEach((k) => { next[k] = this._draft[k]; });
+        if (next.day_mode === "keep" && !advanced) next.day_mode = liveBase.day_mode;
         this._loaded = res.live; this._base = liveBase; this._draft = next;
         this._msg = { kind: "error", text: "This program was changed on the controller while you were editing. The form now shows its current values with your changes kept: check them and save again." };
       } else if (res.error === "invalid") {
