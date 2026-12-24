@@ -53,6 +53,7 @@ RAIN_DELAY_SCHEMA = vol.All(
             vol.Exclusive("hours", "end"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=168)),
             vol.Exclusive("until", "end"): cv.datetime,
             vol.Optional("reason"): cv.string,
+            vol.Optional("config_entry_id"): cv.string,
         }
     ),
     cv.has_at_least_one_key("hours", "until"),
@@ -62,6 +63,8 @@ RAIN_DELAY_SCHEMA = vol.All(
 # register domain services.
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
+# Which controller a service call is for; needed only with more than one.
+ATTR_ENTRY_ID = "config_entry_id"
 ATTR_PROGRAM = "program"
 ATTR_ENABLED = "enabled"
 ATTR_DAYS = "days"
@@ -74,6 +77,7 @@ VALID_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 SET_PROGRAM_SCHEMA = vol.Schema(
     {
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
         vol.Required(ATTR_PROGRAM): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_PROGRAMS)),
         vol.Optional(ATTR_ENABLED): cv.boolean,
         vol.Optional(ATTR_DAYS): vol.All(
@@ -97,6 +101,11 @@ def _delay_store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
     return Store(hass, 1, f"{DOMAIN}.rain_delay.{entry.entry_id}")
 
 
+def _target(call: ServiceCall) -> str | None:
+    # An empty string is how a blueprint says "not chosen".
+    return call.data.get(ATTR_ENTRY_ID) or None
+
+
 def _notify(hass: HomeAssistant, key: str, message: str) -> None:
     persistent_notification.async_create(
         hass, message, title="Irrigation Caddy", notification_id=f"{DOMAIN}_{key}"
@@ -116,7 +125,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except Exception:  # noqa: BLE001
             _notify(
                 hass,
-                "removed_while_delayed",
+                f"removed_while_delayed_{entry.entry_id}",
                 "The integration was removed during a rain delay and the controller could not be "
                 "switched back on. Switch it on at the controller, or nothing will water.",
             )
@@ -138,12 +147,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if failing:
             _notify(
                 hass,
-                "restore_failed",
+                f"restore_failed_{entry.entry_id}",
                 "A rain delay has ended but the controller could not be switched back on, so "
                 "scheduled watering is not running. Check the controller; Home Assistant keeps trying.",
             )
         else:
-            persistent_notification.async_dismiss(hass, f"{DOMAIN}_restore_failed")
+            persistent_notification.async_dismiss(hass, f"{DOMAIN}_restore_failed_{entry.entry_id}")
 
     coordinator.restore_alert = restore_alert
     await coordinator.async_load_rain_delay()
@@ -247,7 +256,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             raise HomeAssistantError("Only administrators can edit irrigation schedules")
 
     async def handle_set_program(call: ServiceCall) -> None:
-        entry_id, coordinator = resolve(hass)
+        entry_id, coordinator = resolve(hass, _target(call))
         await _check_edit_allowed(entry_id, call)
         if coordinator.data is None:
             raise HomeAssistantError(
@@ -305,21 +314,28 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     )
 
     async def handle_rain_delay(call: ServiceCall) -> None:
-        _, coordinator = resolve(hass)
+        target = entry_id = _target(call)
         if "hours" in call.data:
             until = dt_util.utcnow() + timedelta(hours=call.data["hours"])
         else:
             until = dt_util.as_utc(call.data["until"])  # a time without a zone is HA's local time
         try:
+            entry_id, coordinator = resolve(hass, target)
             await coordinator.async_set_rain_delay(until, call.data.get("reason", ""))
         except Exception as err:
             # An automation that fails here is easy to miss, and watering goes ahead.
-            _notify(hass, "delay_failed", f"A rain delay could not be set, so watering may run: {err}")
+            _notify(
+                hass,
+                f"delay_failed_{entry_id}" if entry_id else "delay_failed",
+                f"A rain delay could not be set, so watering may run: {err}",
+            )
             raise HomeAssistantError(f"Could not set the rain delay: {err}") from err
-        persistent_notification.async_dismiss(hass, f"{DOMAIN}_delay_failed")
+        persistent_notification.async_dismiss(hass, f"{DOMAIN}_delay_failed_{entry_id}")
+        if target is None:  # there is only one controller, so this is settled too
+            persistent_notification.async_dismiss(hass, f"{DOMAIN}_delay_failed")
 
     async def handle_cancel_rain_delay(call: ServiceCall) -> None:
-        _, coordinator = resolve(hass)
+        _, coordinator = resolve(hass, _target(call))
         try:
             await coordinator.async_cancel_rain_delay()
         except Exception as err:
@@ -329,7 +345,8 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
         DOMAIN, SERVICE_RAIN_DELAY, handle_rain_delay, schema=RAIN_DELAY_SCHEMA
     )
     hass.services.async_register(
-        DOMAIN, SERVICE_CANCEL_RAIN_DELAY, handle_cancel_rain_delay, schema=vol.Schema({})
+        DOMAIN, SERVICE_CANCEL_RAIN_DELAY, handle_cancel_rain_delay,
+        schema=vol.Schema({vol.Optional(ATTR_ENTRY_ID): cv.string}),
     )
 
     return True

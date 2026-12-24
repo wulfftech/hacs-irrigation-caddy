@@ -1,6 +1,6 @@
 """Shared test setup.
 
-homeassistant is stubbed so the suite runs with only aiohttp and pytest installed,
+homeassistant is stubbed so the suite runs with only the packages in requirements_test.txt,
 and the package is registered without executing its __init__ (which imports HA).
 Fixtures reflect behaviour observed on firmware ICEthS1-2.0.197 (docs/).
 """
@@ -28,6 +28,9 @@ def _stub_homeassistant():
 
         async def async_refresh(self):
             self.data = await self._async_update_data()
+
+        async def async_config_entry_first_refresh(self):
+            await self.async_refresh()
 
         def async_update_listeners(self):
             pass
@@ -90,7 +93,88 @@ def _stub_homeassistant():
     )
 
 
+def _stub_homeassistant_setup():
+    """What __init__.py and ws_api.py import, on top of the entity stubs."""
+    import voluptuous as vol
+
+    def mod(name, **attrs):
+        m = sys.modules.get(name)
+        if m is None:
+            m = sys.modules[name] = types.ModuleType(name)
+        m.__dict__.update(attrs)
+        parent, _, child = name.rpartition(".")
+        if parent in sys.modules:
+            setattr(sys.modules[parent], child, m)
+        return m
+
+    def identity(value):
+        return value
+
+    mod("homeassistant.components")
+    mod("homeassistant.components.frontend", add_extra_js_url=lambda hass, url: None)
+    mod(
+        "homeassistant.components.persistent_notification",
+        async_create=lambda hass, message, title=None, notification_id=None:
+            hass.notifications.__setitem__(notification_id, message),
+        async_dismiss=lambda hass, notification_id: hass.notifications.pop(notification_id, None),
+    )
+    mod("homeassistant.components.http", StaticPathConfig=lambda *a: a)
+    mod(
+        "homeassistant.components.websocket_api",
+        websocket_command=lambda schema: identity,
+        async_response=identity,
+        async_register_command=lambda hass, command: None,
+        ActiveConnection=object,
+    )
+    mod(
+        "homeassistant.const",
+        CONF_HOST="host",
+        CONF_PORT="port",
+        Platform=types.SimpleNamespace(
+            SWITCH="switch", BUTTON="button", SENSOR="sensor", BINARY_SENSOR="binary_sensor",
+            NUMBER="number", CALENDAR="calendar",
+        ),
+    )
+    mod("homeassistant.core", ServiceCall=object, callback=identity)
+    mod("homeassistant.exceptions", ConfigEntryNotReady=type("ConfigEntryNotReady", (Exception,), {}))
+    mod("homeassistant.helpers")
+    mod(
+        "homeassistant.helpers.config_validation",
+        string=vol.Coerce(str),
+        boolean=vol.Boolean(),
+        datetime=identity,
+        time=identity,
+        port=vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+        ensure_list=lambda v: v if isinstance(v, list) else [v],
+        config_entry_only_config_schema=lambda domain: None,
+        has_at_least_one_key=lambda *keys: (
+            lambda v: v if any(k in v for k in keys) else (_ for _ in ()).throw(vol.Invalid("missing"))
+        ),
+    )
+    mod(
+        "homeassistant.helpers.entity_registry",
+        async_get=lambda hass: None,
+        async_entries_for_config_entry=lambda registry, entry_id: [],
+    )
+
+    class Store:
+        def __init__(self, hass, version, key):
+            self.hass, self.key = hass, key
+
+        async def async_load(self):
+            return self.hass.stored.get(self.key)
+
+        async def async_save(self, value):
+            self.hass.stored[self.key] = value
+
+        async def async_remove(self):
+            self.hass.stored.pop(self.key, None)
+
+    mod("homeassistant.helpers.storage", Store=Store)
+
+
 _stub_homeassistant()
+_stub_homeassistant_setup()
 sys.path.insert(0, "custom_components")
 pkg = types.ModuleType("irrigation_caddy")
 pkg.__path__ = ["custom_components/irrigation_caddy"]

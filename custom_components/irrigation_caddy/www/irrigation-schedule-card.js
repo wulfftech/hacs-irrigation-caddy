@@ -209,6 +209,15 @@
 
     get _title() { return this._config.title || `Program ${this._config.program}`; }
 
+    // The controller the card's entity belongs to, so that two controllers are not confused.
+    // Empty when it can't be told: the integration then refuses if there is more than one.
+    get _target() {
+      const entity = this._hass.entities && this._hass.entities[this._entity];
+      const device = entity && entity.platform === "irrigation_caddy" && this._hass.devices && this._hass.devices[entity.device_id];
+      const id = device && (device.primary_config_entry || (device.config_entries || [])[0]);
+      return id ? { entry_id: id } : {};
+    }
+
     // ---- rendering ----
     _render() {
       if (!this._config) return;
@@ -405,7 +414,7 @@
     async _startEdit() {
       this._mode = "loading"; this._msg = null; this._render();
       try {
-        const res = await this._hass.callWS({ type: "irrigation_caddy/schedule/get", program: this._config.program });
+        const res = await this._hass.callWS({ type: "irrigation_caddy/schedule/get", program: this._config.program, ...this._target });
         if (!res.ok) throw new Error(res.message || res.error);
         if (!res.can_edit) { this._leave({ kind: "error", text: "Only administrators can edit irrigation schedules." }); return; }
         this._meta = res;
@@ -442,6 +451,7 @@
       try {
         res = await this._hass.callWS({
           type: "irrigation_caddy/schedule/set", program: this._config.program, schedule: built, expected: loaded,
+          entry_id: this._meta.entry_id, // save to the controller that was read
         });
       } catch (err) {
         // The connection may have dropped after the controller already stored it: look before retrying.
