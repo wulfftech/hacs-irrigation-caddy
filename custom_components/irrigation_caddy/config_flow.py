@@ -51,15 +51,26 @@ DAY_LABELS = {
 
 
 async def _async_test_connection(host: str, port: int) -> bool:
-    """Try to reach the controller's status endpoint."""
+    """Whether a controller answers: its status.json, with the fields the integration reads."""
     url = f"http://{host}:{port}{ENDPOINT_STATUS}?rand={int(time.time())}"
     try:
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url) as resp:
-                return resp.status == 200
+                if resp.status != 200:
+                    return False
+                status = await resp.json(content_type=None)
     except Exception:
         return False
+    # Any web server can answer 200; only a controller answers with these.
+    return isinstance(status, dict) and {"zoneNumber", "running", "allowRun"} <= status.keys()
+
+
+def _address_schema(host: str, port: int) -> vol.Schema:
+    return vol.Schema({
+        vol.Required(CONF_HOST, default=host): str,
+        vol.Optional(CONF_PORT, default=port): cv.port,
+    })
 
 
 def _minutes_selector(
@@ -102,11 +113,45 @@ class IrrigationCaddyConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             errors["base"] = "cannot_connect"
 
-        schema = vol.Schema({
-            vol.Required(CONF_HOST, default=""): str,
-            vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        })
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="user", data_schema=_address_schema("", DEFAULT_PORT), errors=errors
+        )
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Point an existing entry at a new address, keeping its entities and options."""
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        errors: dict[str, str] = {}
+        host = entry.data[CONF_HOST]
+        port = entry.data.get(CONF_PORT, DEFAULT_PORT)
+
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            port = user_input.get(CONF_PORT, DEFAULT_PORT)
+            unique_id = f"{host}:{port}"
+            if any(
+                other.entry_id != entry.entry_id and other.unique_id == unique_id
+                for other in self._async_current_entries()
+            ):
+                return self.async_abort(reason="already_configured")
+            if await _async_test_connection(host, port):
+                title = entry.title
+                if title == f"Irrigation Caddy ({entry.data[CONF_HOST]})":  # never renamed
+                    title = f"Irrigation Caddy ({host})"
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    unique_id=unique_id,
+                    title=title,
+                    data={**entry.data, CONF_HOST: host, CONF_PORT: port},
+                )
+                # Not async_update_reload_and_abort: newer HA deprecates it for an
+                # entry with an update listener, which this integration has.
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reconfigure_successful")
+            errors["base"] = "cannot_connect"
+
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=_address_schema(host, port), errors=errors
+        )
 
     @staticmethod
     @callback
