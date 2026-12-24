@@ -732,9 +732,15 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         raise UpdateFailed(f"The controller has not confirmed it switched {'on' if on else 'off'}")
 
     async def async_switch_system_on(self) -> None:
-        """Switch the controller on and confirm it (used when the integration is removed)."""
+        """Switch the controller on, confirm it and drop any rain delay.
+
+        For when the integration is removed or disabled. No refresh afterwards:
+        nothing is left to show it.
+        """
         async with self._lock:
             await self._command_system(True)
+            if self.rain_delay is not None:
+                await self._store_delay(None)
 
     async def async_set_rain_delay(self, until: datetime, reason: str = "") -> "raindelay.RainDelay":
         """Skip scheduled watering until ``until`` (tz-aware) by switching the controller off.

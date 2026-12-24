@@ -112,6 +112,21 @@ def _notify(hass: HomeAssistant, key: str, message: str) -> None:
     )
 
 
+async def _switch_back_on(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: IrrigationCaddyCoordinator, action: str
+) -> None:
+    """A rain delay switched the controller off and HA is about to stop looking after it."""
+    try:
+        await coordinator.async_switch_system_on()
+    except Exception:  # noqa: BLE001
+        _notify(
+            hass,
+            f"{action}_while_delayed_{entry.entry_id}",
+            f"The integration was {action} during a rain delay and the controller could not be "
+            "switched back on. Switch it on at the controller, or nothing will water.",
+        )
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Removing the integration mid-delay must not leave the controller switched off."""
     store = _delay_store(hass, entry)
@@ -121,14 +136,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             hass, entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT)
         )
         try:
-            await coordinator.async_switch_system_on()
-        except Exception:  # noqa: BLE001
-            _notify(
-                hass,
-                f"removed_while_delayed_{entry.entry_id}",
-                "The integration was removed during a rain delay and the controller could not be "
-                "switched back on. Switch it on at the controller, or nothing will water.",
-            )
+            await _switch_back_on(hass, entry, coordinator, "removed")
         finally:
             await coordinator.async_close()
     await store.async_remove()
@@ -356,6 +364,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         coordinator: IrrigationCaddyCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        delay = coordinator.rain_delay
+        if entry.disabled_by and delay is not None and delay.switched_off:
+            # Nothing would end the delay, or say so, while the entry is disabled.
+            await _switch_back_on(hass, entry, coordinator, "disabled")
         await coordinator.async_close()
         # The service is registered once in async_setup, which does not run again
         # on a reload, so it must stay registered: removing it here left
