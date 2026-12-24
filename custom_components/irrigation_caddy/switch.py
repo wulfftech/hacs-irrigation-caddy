@@ -195,15 +195,15 @@ class IrrigationCaddyProgramEnableSwitch(CoordinatorEntity[IrrigationCaddyCoordi
         self._optimistic_state: bool | None = None
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         if self._optimistic_state is not None:
             return self._optimistic_state
         if not self.coordinator.data or not self.coordinator.data.programs:
-            return True
+            return None  # never read: unknown, not "enabled"
         progs = self.coordinator.data.programs
         if self._program <= len(progs):
             return bool(progs[self._program - 1].get("allowRun", True))
-        return True
+        return None
 
     def _handle_coordinator_update(self) -> None:
         """Clear optimistic state once real device data arrives."""

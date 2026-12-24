@@ -134,6 +134,14 @@ class IrrigationCaddyData:
     # The active rain delay, if any (see raindelay.py).
     rain_delay: "raindelay.RainDelay | None" = None
 
+    # zoneNames.json has been read at least once.
+    names_read: bool = False
+
+    @property
+    def zones_known(self) -> bool:
+        """Enough has been read to tell which zones are wired up."""
+        return self.names_read and bool(self.programs)
+
     def controller_tz(self) -> timezone:
         """The controller's local time as a fixed offset (its own clock rules)."""
         return timezone(timedelta(hours=self.timezone_hours + (1 if self.is_dst else 0)))
@@ -264,6 +272,17 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                 raise UpdateFailed(f"Error fetching status: {status}") from status
 
             data = IrrigationCaddyData()
+            # A secondary read that fails keeps what was last read, so a default
+            # is never presented as the controller's setting.
+            last = self.data
+            if last is not None:
+                data.zone_names = list(last.zone_names)
+                data.names_read = last.names_read
+                data.programs = list(last.programs)
+                data.firmware_version = last.firmware_version
+                data.max_zone_run_time = last.max_zone_run_time
+                data.timezone_hours = last.timezone_hours
+                data.is_dst = last.is_dst
 
             if isinstance(status, dict):
                 data.zone_number = int(status.get("zoneNumber", 0))
@@ -278,6 +297,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
 
             # zoneNames.json returns a bare JSON array
             if not isinstance(zone_names_raw, Exception) and isinstance(zone_names_raw, list):
+                data.names_read = True
                 for i, name in enumerate(zone_names_raw[:MAX_ZONES]):
                     data.zone_names[i] = name if name else f"Zone {i+1}"
 
@@ -298,11 +318,11 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
 
             # settingsVars.json — firmware version and max run time per zone
             if not isinstance(settings_raw, Exception) and isinstance(settings_raw, dict):
-                data.firmware_version = settings_raw.get("icVersion", "")
-                data.max_zone_run_time = int(settings_raw.get("maxZRunTime", 40))
+                data.firmware_version = settings_raw.get("icVersion", data.firmware_version)
+                data.max_zone_run_time = int(settings_raw.get("maxZRunTime", data.max_zone_run_time))
                 try:
-                    data.timezone_hours = float(settings_raw.get("timezone", 8.0))
-                    data.is_dst = bool(int(settings_raw.get("isDST", 0)))
+                    data.timezone_hours = float(settings_raw.get("timezone", data.timezone_hours))
+                    data.is_dst = bool(int(settings_raw.get("isDST", data.is_dst)))
                 except (TypeError, ValueError):
                     pass
 

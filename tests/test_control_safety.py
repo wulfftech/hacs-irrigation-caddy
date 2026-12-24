@@ -160,6 +160,40 @@ def run(coro):
     return asyncio.run(coro)
 
 
+# --- R6: a failed secondary read ------------------------------------------------
+
+
+def test_a_failed_read_keeps_the_last_good_values(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            before = c.data
+            enabled = switch.IrrigationCaddyProgramEnableSwitch(c, Entry(), 1)
+            assert enabled.is_on is False
+            ctl.fail.update({"/programData.json", "/zoneNames.json", "/settingsVars.json"})
+            before.max_zone_run_time, before.timezone_hours, before.is_dst = 60, 10.0, True
+            await c.async_refresh()
+            assert c.data is not before
+            assert enabled.is_on is False
+            assert c.data.programs == before.programs and c.data.zone_names[0] == "Roses"
+            assert (c.data.max_zone_run_time, c.data.timezone_hours, c.data.is_dst) == (60, 10.0, True)
+            assert c.data.firmware_version == before.firmware_version != ""
+            assert c.data.zones_known
+    run(go())
+
+
+@pytest.mark.parametrize("path", ["/programData.json", "/zoneNames.json"])
+def test_a_first_read_that_fails_is_unknown_not_a_default(make, switch, path):
+    async def go():
+        ctl = Controls()
+        ctl.fail.add(path)
+        async with make(ctl) as c:
+            assert not c.data.zones_known  # so setup does not store a zone selection
+            if path == "/programData.json":
+                assert switch.IrrigationCaddyProgramEnableSwitch(c, Entry(), 1).is_on is None
+    run(go())
+
+
 # --- R14: the enable switch and the run time cap --------------------------------
 
 

@@ -160,8 +160,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # First run (including the first load after upgrading): pick the zones that
     # look wired up so the Run Now device isn't padded out with the controller's
     # unused outputs. Seeded into options rather than derived on every load, so
-    # the selection stays put once the user has seen it.
-    if CONF_ENABLED_ZONES not in entry.options:
+    # the selection stays put once the user has seen it. Not from a failed read:
+    # every zone is shown until the programs and names have been read.
+    if CONF_ENABLED_ZONES not in entry.options and coordinator.data.zones_known:
         hass.config_entries.async_update_entry(
             entry,
             options={

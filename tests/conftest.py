@@ -35,8 +35,47 @@ def _stub_homeassistant():
     class UpdateFailed(Exception):
         pass
 
+    class Entity:
+        """Just enough of a CoordinatorEntity for the switches and buttons."""
+
+        _attr_name = None
+        writes = 0
+
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, coordinator):
+            self.coordinator = coordinator
+
+        @property
+        def available(self):
+            return getattr(self.coordinator, "last_update_success", True)
+
+        def async_write_ha_state(self):
+            self.writes += 1
+
+        def _handle_coordinator_update(self):
+            self.async_write_ha_state()
+
+    class HomeAssistantError(Exception):
+        pass
+
     mod("homeassistant")
     mod("homeassistant.core", HomeAssistant=object)
+    mod("homeassistant.config_entries", ConfigEntry=object)
+    mod("homeassistant.exceptions", HomeAssistantError=HomeAssistantError)
+    mod("homeassistant.components")
+    mod(
+        "homeassistant.components.switch",
+        SwitchEntity=type("SwitchEntity", (), {}),
+        SwitchDeviceClass=types.SimpleNamespace(SWITCH="switch"),
+    )
+    mod("homeassistant.components.button", ButtonEntity=type("ButtonEntity", (), {}))
+    mod("homeassistant.helpers.entity", DeviceInfo=dict)
+    mod("homeassistant.helpers.entity_platform", AddEntitiesCallback=object)
+    mod("homeassistant.util")
+    mod("homeassistant.util.dt", utcnow=lambda: None)
+    sys.modules["homeassistant.util"].dt = sys.modules["homeassistant.util.dt"]
     mod("homeassistant.helpers")
     mod(
         "homeassistant.helpers.event",
@@ -45,6 +84,7 @@ def _stub_homeassistant():
     )
     mod(
         "homeassistant.helpers.update_coordinator",
+        CoordinatorEntity=Entity,
         DataUpdateCoordinator=DataUpdateCoordinator,
         UpdateFailed=UpdateFailed,
     )
