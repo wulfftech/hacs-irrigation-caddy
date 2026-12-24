@@ -720,7 +720,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                     return ApplyResult(new, current, "unchanged", [])
                 if expected is not None and expected != current:
                     raise sched.ScheduleConflict(current)
-                errors = sched.validate(new, max_run, strict=strict)
+                errors = sched.validate(new, max_run, strict=strict, check_cap=not only_enabled)
                 if errors:
                     raise sched.ScheduleInvalid(errors)
                 names = self.data.zone_names if self.data else []

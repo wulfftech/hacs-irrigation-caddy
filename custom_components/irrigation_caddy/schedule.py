@@ -220,12 +220,15 @@ def to_payload(program: int, schedule: Schedule, max_programs: int = 3) -> dict[
     return payload
 
 
-def validate(schedule: Schedule, max_run: int = 40, strict: bool = False) -> list[str]:
+def validate(
+    schedule: Schedule, max_run: int = 40, strict: bool = False, check_cap: bool = True
+) -> list[str]:
     """Error codes for a schedule; empty means it can be saved.
 
     Structural problems are always errors. ``strict`` adds the "this enabled
     program can never water" checks, which editors apply but the enable switch
     does not (flipping a program on must work on whatever is already stored).
+    ``check_cap`` False skips the ``max_run`` limit, for the same reason.
     """
     errors: list[str] = []
     if schedule.day_filter == FILTER_EVERY_N and not 1 <= schedule.every_n <= MAX_EVERY_N:
@@ -234,7 +237,7 @@ def validate(schedule: Schedule, max_run: int = 40, strict: bool = False) -> lis
         if not (0 <= slot.hour <= 23 and 0 <= slot.minute <= 59):
             errors.append(ERR_BAD_TIME)
             break
-    if any(m < 0 or m > max_run for m in schedule.durations):
+    if any(m < 0 or (check_cap and m > max_run) for m in schedule.durations):
         errors.append(ERR_TOO_LONG)
     if strict and schedule.enabled:
         if not schedule.days:
