@@ -160,6 +160,231 @@ def run(coro):
     return asyncio.run(coro)
 
 
+# --- R1: turning a zone off ----------------------------------------------------
+
+
+def test_off_before_status_catches_up_sends_the_stop(make, switch):
+    async def go():
+        ctl = Controls()
+        ctl.lag = True
+        async with make(ctl) as c:
+            zone = switch.IrrigationCaddyZoneSwitch(c, Entry(), 3)
+            await zone.async_turn_on()
+            await zone.async_turn_off()
+            assert ctl.commands == ["zone 3", "stop=active"]
+            assert zone.is_on is False
+    run(go())
+
+
+def test_off_stops_a_run_started_elsewhere_since_the_last_poll(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(3)  # from the controller's own page; HA's data still says idle
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["stop=active"]
+    run(go())
+
+
+def test_off_after_a_run_whose_reply_was_lost_sends_the_stop(make, switch, HomeAssistantError):
+    async def go():
+        ctl = Controls()
+        ctl.lag, ctl.fail_run = True, True
+        async with make(ctl) as c:
+            zone = switch.IrrigationCaddyZoneSwitch(c, Entry(), 3)
+            with pytest.raises(HomeAssistantError):
+                await zone.async_turn_on()
+            await zone.async_turn_off()
+            assert ctl.commands == ["zone 3", "stop=active"]
+    run(go())
+
+
+def test_off_sends_the_stop_when_status_cannot_be_read(make, switch, HomeAssistantError):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.fail.add("/status.json")
+            with pytest.raises(HomeAssistantError):  # sent, but cannot be confirmed
+                await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["stop=active"]
+    run(go())
+
+
+def test_off_leaves_another_zone_watering(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 5).async_turn_on()
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["zone 5"] and ctl.status["zoneNumber"] == 5
+    run(go())
+
+
+def test_a_zone_off_after_its_confirmed_stop_leaves_others_alone(make, switch):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            zone = switch.IrrigationCaddyZoneSwitch(c, Entry(), 3)
+            await zone.async_turn_on()
+            await zone.async_turn_off()
+            ctl.water(5, prog=1)  # a scheduled program, later
+            await zone.async_turn_off()
+            assert ctl.commands == ["zone 3", "stop=active"]
+    run(go())
+
+
+def test_repeating_run_now_counts_as_commanding_its_zones(make, switch):
+    async def go():
+        ctl = Controls()
+        ctl.lag = True
+        async with make(ctl) as c:
+            c.data.run_now_durations = [{"hr": 0, "min": 0}] * 2 + [{"hr": 0, "min": 5}]
+            await c.async_run_now_repeat()
+            await switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).async_turn_off()
+            assert ctl.commands == ["zone 3", "stop=active"]
+    run(go())
+
+
+# --- R3: one request at a time, stops first -----------------------------------
+
+
+def test_a_stop_does_not_wait_for_a_slow_poll_and_never_overlaps_it(make):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.read_delay = 0.05
+            c._filters.clear()
+            c._filters_attempt_at = None  # the poll reads all eight endpoints
+            poll = asyncio.create_task(c.async_refresh())
+            await asyncio.sleep(0.02)
+            n = len(ctl.requests)
+            off = asyncio.create_task(c.async_stop_all())
+            while "stop=off" not in ctl.commands:
+                await asyncio.sleep(0.005)
+            assert len(ctl.requests) <= n + 1 and not poll.done()
+            await asyncio.gather(poll, off)
+            assert ctl.max_in_flight == 1
+    run(go())
+
+
+def test_runs_wait_their_turn(make):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.read_delay = 0.02
+            await asyncio.gather(c.async_refresh(), c.async_run_zone(3, 5),
+                                 c.async_run_program(1))
+            assert ctl.max_in_flight == 1
+    run(go())
+
+
+@pytest.mark.parametrize("stop", ["async_stop_zone", "async_stop_all"])
+def test_a_run_still_waiting_when_a_stop_is_asked_for_is_not_sent(make, UpdateFailed, stop):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.read_delay = 0.05
+            poll = asyncio.create_task(c.async_refresh())
+            await asyncio.sleep(0.01)
+            start = asyncio.create_task(c.async_run_zone(3, 5))
+            await asyncio.sleep(0)
+            await getattr(c, stop)()
+            with pytest.raises(UpdateFailed):
+                await start
+            await poll
+            assert not any(cmd.startswith("zone") for cmd in ctl.commands)
+    run(go())
+
+
+def test_a_zone_off_does_not_cancel_another_zones_waiting_run(make):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(3)
+            ctl.read_delay = 0.02
+            off = asyncio.create_task(c.async_stop_zone_switch(3))
+            await asyncio.sleep(0)
+            await asyncio.gather(off, c.async_run_zone(5, 5))
+            assert "zone 5" in ctl.commands
+    run(go())
+
+
+def test_a_system_on_still_waiting_when_system_off_is_asked_for_is_not_sent(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.read_delay = 0.05
+            poll = asyncio.create_task(c.async_refresh())
+            await asyncio.sleep(0.01)
+            on = asyncio.create_task(c.async_enable_system())
+            await asyncio.sleep(0)
+            await c.async_stop_all()
+            with pytest.raises(UpdateFailed):
+                await on
+            await poll
+            assert "on" not in ctl.commands and ctl.status["allowRun"] is False
+    run(go())
+
+
+def test_a_delay_ending_during_system_off_does_not_switch_back_on(make, rd):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            await c.async_set_rain_delay(c._now() + timedelta(hours=1))
+            c.rain_delay = rd.RainDelay(c._now() - timedelta(seconds=1), True,
+                                        c._now() - timedelta(hours=1))
+            ctl.read_delay = 0.05
+            poll = asyncio.create_task(c.async_refresh())  # about to restore
+            await asyncio.sleep(0.01)
+            await c.async_stop_all()
+            await poll
+            await c.async_refresh()
+            assert "on" not in ctl.commands and ctl.status["allowRun"] is False
+    run(go())
+
+
+# --- R4: stop, off and on are read back ----------------------------------------
+
+
+def test_an_ignored_stop_is_reported(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(3)
+            ctl.ignore_commands = True
+            with pytest.raises(UpdateFailed):
+                await c.async_stop_zone()
+            with pytest.raises(UpdateFailed):
+                await c.async_stop_all()
+    run(go())
+
+
+def test_an_ignored_system_on_keeps_the_rain_delay(make, rd, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            await c.async_set_rain_delay(c._now() + timedelta(hours=1))
+            ctl.ignore_commands = True
+            with pytest.raises(UpdateFailed):
+                await c.async_enable_system()
+            assert c.rain_delay is not None and c.rain_delay.switched_off
+    run(go())
+
+
+# --- R5: stop and off stay callable --------------------------------------------
+
+
+def test_stop_and_off_controls_stay_available_after_a_failed_poll(make, switch, button):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            c.last_update_success = False
+            assert switch.IrrigationCaddyZoneSwitch(c, Entry(), 3).available
+            assert switch.IrrigationCaddySystemSwitch(c, Entry()).available
+            assert button.IrrigationCaddyStopButton(c, Entry()).available
+    run(go())
+
+
 # --- R6: a failed secondary read ------------------------------------------------
 
 
@@ -191,6 +416,53 @@ def test_a_first_read_that_fails_is_unknown_not_a_default(make, switch, path):
             assert not c.data.zones_known  # so setup does not store a zone selection
             if path == "/programData.json":
                 assert switch.IrrigationCaddyProgramEnableSwitch(c, Entry(), 1).is_on is None
+    run(go())
+
+
+# --- R8: failures are readable and leave the state right -------------------------
+
+
+@pytest.mark.parametrize("cls,args", [
+    ("IrrigationCaddyStopButton", ()),
+    ("IrrigationCaddyProgramRunButton", (1,)),
+    ("IrrigationCaddyRunNowRepeatButton", ()),
+])
+def test_button_failures_are_home_assistant_errors(make, button, HomeAssistantError, cls, args):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.fail.update({"/stopSprinklers.htm", "/runProgram.htm", "/program.htm"})
+            with pytest.raises(HomeAssistantError, match="Could not"):
+                await getattr(button, cls)(c, Entry(), *args).async_press()
+    run(go())
+
+
+def test_a_failed_zone_stop_shows_the_zone_still_on(make, switch, HomeAssistantError):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            zone = switch.IrrigationCaddyZoneSwitch(c, Entry(), 3)
+            await zone.async_turn_on()
+            ctl.fail_stop = True
+            writes = zone.writes
+            n = ctl.requests.count("status")
+            with pytest.raises(HomeAssistantError, match="Could not stop zone 3"):
+                await zone.async_turn_off()
+            assert zone.is_on is True and zone.writes > writes + 1
+            assert ctl.requests.count("status") > n  # refreshed although the POST failed
+    run(go())
+
+
+def test_system_switch_failures_are_home_assistant_errors(make, switch, HomeAssistantError):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            system = switch.IrrigationCaddySystemSwitch(c, Entry())
+            ctl.fail.update({"/stopSprinklers.htm", "/runSprinklers.htm"})
+            with pytest.raises(HomeAssistantError, match="Could not switch the system off"):
+                await system.async_turn_off()
+            with pytest.raises(HomeAssistantError, match="Could not switch the system on"):
+                await system.async_turn_on()
     run(go())
 
 
