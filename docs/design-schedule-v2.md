@@ -14,7 +14,7 @@ HA calendar. The calendar is now built from an HA-side expander (§4.1, §4.5).
 
 Yes. On 2026-12-02 a `set_program` call on the disabled Program 3 with its own current values left
 `/programData.json` identical except `zoneDuration[9]`, a junk row the firmware rewrites on every
-save (`207:147` → `203:131`; it is *not* a total — Program 2 totals 10 min).
+save (`207:147` → `203:131`; it is *not* a total: Program 2 totals 10 min).
 
 **What that first test did and did not prove.** Program 3 was all `00:00` with even/odd off, so it
 proved the write pipe works and nothing more. The follow-up tests in §7 cover the rest.
@@ -100,7 +100,7 @@ Schedule = enabled: bool
   1–3** (`pgmNum=4` + `runNow` starts watering). Golden payloads are captured from the live web UI
   and become test fixtures.
 - `validate()`: no days ticked, armed time but all durations 0, duration > `maxZRunTime`. Overlap
-  checking is **dropped** — firmware behaviour is unknown and its own UI does not check.
+  checking is **dropped**: firmware behaviour is unknown and its own UI does not check.
 - `occurrences(schedule, from, to)`: the expander, used for the calendar entity, `next_watering`
   and the card preview. Rule (the combination observed on the controller): a date D has events when
   D's weekday is ticked **and** the filter passes (`even`: D.day even; `odd`: D.day odd;
@@ -110,20 +110,20 @@ Schedule = enabled: bool
   against hand-computed cases. Month-boundary even/odd and the every-N anchor are *unverified against
   the real scheduler*; the card says so in a tooltip on those two modes.
 
-Times are localised with a fixed offset built from `settingsVars` `timezone`/`isDST` — not HA's
-zone — and even/odd and every-N use the controller's local date. A **Repairs issue** is raised if
+Times are localised with a fixed offset built from `settingsVars` `timezone`/`isDST` (not HA's
+zone), and even/odd and every-N use the controller's local date. A **Repairs issue** is raised if
 that offset differs from HA's current offset.
 
 ### 4.2 Write path
 
 All traffic to the controller goes through one `asyncio.Lock`, **including the poll, which is made
 sequential**. `async_apply_schedule(program, Schedule, expected=None, dry_run=False)`:
-1. refuse if `status.progNumber == program` (that program is running) — Save is disabled in the card
+1. refuse if `status.progNumber == program` (that program is running): Save is disabled in the card
    and the service raises;
 2. under the lock, GET fresh `programData.json` + `indexVarsDyn.js?program=N` (never
    `coordinator.data`); if `expected` is given and differs → `ScheduleConflict`;
 3. `dry_run` returns validation + payload diff and stops;
-4. POST; short settle; read back (retry once more — flash writes can lag); compare **parsed
+4. POST; short settle; read back (retry once more, since flash writes can lag); compare **parsed
    `Schedule` objects**, not raw JSON (the junk row differs on every save);
 5. update `coordinator.data`, invalidate the calendar cache, notify listeners.
 
@@ -132,7 +132,7 @@ sequential**. `async_apply_schedule(program, Schedule, expected=None, dry_run=Fa
 Kept: `switch.program_N_enabled`, `sensor.program_N_state`, `button.run_program_N_now`.
 Added:
 - `calendar.irrigation_schedule` (read-only; see §4.5),
-- `sensor.next_watering` (`device_class: timestamp`) — earliest upcoming event; attributes
+- `sensor.next_watering` (`device_class: timestamp`): earliest upcoming event; attributes
   `program`, `will_run` (false when the controller is system-OFF or the rain sensor is wet) and
   `reason`. No per-program next-run sensors.
 
@@ -205,7 +205,7 @@ authenticated `.ics` view from the integration.
    unreliable for partial masks (§2.2). Every-N anchor per the calendar: `epoch-days mod N == 1`.
 5. Overlapping armed starts: queue or drop? Still unknown (informational).
 
-**Still unverified because nothing here ran water:** that the real scheduler matches the calendar for
+Still untested with water: that the real scheduler matches the calendar for
 slot 0 at midnight, every-N anchoring, even/odd across month ends, and partial day masks with a
 filter. Settling these needs a real 1-minute run on Program 3 or watching the controller over days.
 

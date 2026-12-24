@@ -4,11 +4,13 @@ Thanks for taking the time to contribute! This is a community-maintained integra
 
 ## Ways to Contribute
 
-- 🐛 **Bug reports** — open a [bug report issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=bug_report.md)
-- 💡 **Feature requests** — open a [feature request issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=feature_request.md)
-- 🔧 **Pull requests** — fix bugs or add features (see below)
-- 📖 **Documentation** — improve the README or add examples
-- 🧪 **Testing** — test on different firmware versions and report findings
+| Contribution | How |
+|---|---|
+| 🐛 **Bug reports** | Open a [bug report issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=bug_report.md) |
+| 💡 **Feature requests** | Open a [feature request issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=feature_request.md) |
+| 🔧 **Pull requests** | Fix bugs or add features (see below) |
+| 📖 **Documentation** | Improve the README or add examples |
+| 🧪 **Testing** | Test on different firmware versions and report findings |
 
 ## Development Setup
 
@@ -24,8 +26,8 @@ Thanks for taking the time to contribute! This is a community-maintained integra
 
 ## Pull Request Guidelines
 
-1. **Branch from `main`** — keep your branch name descriptive (e.g. `fix/zone-stop`, `feat/rain-sensor`)
-2. **One change per PR** — easier to review and revert if needed
+1. **Branch from `main`**: keep your branch name descriptive (e.g. `fix/zone-stop`, `feat/rain-sensor`)
+2. **One change per PR**: easier to review and revert if needed
 3. **Update the version** in `custom_components/irrigation_caddy/manifest.json` following [SemVer](https://semver.org/)
 4. **Test your changes** against a real Irrigation Caddy if possible, or document what you've verified
 5. **Describe your changes** in the PR using the provided template
@@ -42,7 +44,7 @@ The Irrigation Caddy uses an undocumented local HTTP API. All verified endpoints
 
 - Follow [PEP 8](https://peps.python.org/pep-0008/)
 - Match the existing code patterns (type hints, `CoordinatorEntity`, `DataUpdateCoordinator`)
-- Keep entity classes focused — one responsibility per class
+- Keep entity classes focused: one responsibility per class
 
 ## Versioning
 
@@ -50,6 +52,6 @@ This project follows [Semantic Versioning](https://semver.org/):
 
 | Change | Version bump |
 |--------|-------------|
-| Bug fix | Patch — `1.0.x` |
-| New entity / feature | Minor — `1.x.0` |
-| Breaking change | Major — `x.0.0` |
+| Bug fix | Patch (`1.0.x`) |
+| New entity / feature | Minor (`1.x.0`) |
+| Breaking change | Major (`x.0.0`) |
