@@ -56,3 +56,37 @@ test("no controller is named when the card's entity is not one of the integratio
   await card._startEdit();
   assert.ok(!("entry_id" in sent[0]));
 });
+
+const conflict = (over) => ({ ok: false, error: "conflict", live: schedule(over) });
+const afterConflict = async (first, live, edit) => {
+  const { card } = makeCard([first, conflict(live)]);
+  await card._startEdit();
+  Object.assign(card._draft, edit);
+  await card._save();
+  return card;
+};
+
+test("a conflict shows days plus a date filter set meanwhile, and keeps it", async () => {
+  const card = await afterConflict(loaded(), { day_filter: "even" }, { z1: 6 });
+  assert.strictEqual(card._draft.day_mode, "keep");
+  assert.strictEqual(card._meta.view.advanced, true); // so the form offers "keep"
+});
+
+test("a conflict drops 'keep' once the controller's filter is no longer on only some days", async () => {
+  const first = loaded({ schedule: schedule({ day_filter: "even" }), view: { advanced: true } });
+  const card = await afterConflict(first, { days: ["tue"] }, { z1: 6 });
+  assert.strictEqual(card._draft.day_mode, "days");
+  assert.deepStrictEqual(card._draft.days, ["tue"]);
+  assert.strictEqual(card._meta.view.advanced, false);
+});
+
+test("days the user picked survive a conflict that adds a date filter", async () => {
+  const card = await afterConflict(loaded(), { day_filter: "odd" }, { days: ["mon", "fri"] });
+  assert.strictEqual(card._draft.day_mode, "days");
+  assert.deepStrictEqual(card._draft.days, ["mon", "fri"]);
+});
+
+test("a conflict with a plain date filter shows that filter", async () => {
+  const card = await afterConflict(loaded(), { day_filter: "even", days: ALL_DAYS }, { z1: 6 });
+  assert.strictEqual(card._draft.day_mode, "even");
+});
