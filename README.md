@@ -6,24 +6,24 @@ A Home Assistant custom integration for the **KGControls Irrigation Caddy S1** (
 
 ## Features
 
-- **Zone switches** — one per zone on a **Run Now** device, mirroring the controller's own
+- **Zone switches**: one per zone on a **Run Now** device, mirroring the controller's own
   Run Now page. Turn one on to water that zone; it stays on for the whole run and turning
   it off stops it, without disabling the controller
-- **Zone selection** — the controller always reports nine outputs; pick the ones that are
+- **Zone selection**: the controller always reports nine outputs; pick the ones that are
   actually wired up and the rest get no entities at all
-- **Per-zone run durations** — a 1–30 minute slider per zone, plus a default for zones you
+- **Per-zone run durations**: a 1–30 minute slider per zone, plus a default for zones you
   haven't set
-- **Schedule editor** — edit each program's days, start times and per-zone run times from the
+- **Schedule editor**: edit each program's days, start times and per-zone run times from the
   integration's **Configure** dialog
-- **Program buttons** — momentary "run program now" pushbuttons for each of the 3 programs
-- **Stop Watering button** — halts whatever is watering without disabling the system
-- **Program enable switches** — arm/disarm any program's schedule (real persisted device state)
-- **Program state sensors** — per-program `running` / `enabled` / `disabled`, with the full
+- **Program buttons**: momentary "run program now" pushbuttons for each of the 3 programs
+- **Stop Watering button**: halts whatever is watering without disabling the system
+- **Program enable switches**: arm/disarm any program's schedule (real persisted device state)
+- **Program state sensors**: per-program `running` / `enabled` / `disabled`, with the full
   schedule (days, start times, per-zone durations) exposed as attributes
-- **Sensors** — active zone name, active program number, remaining watering time
-- **Binary sensors** — currently watering, controller enabled/disabled, rain sensor
-- **Config flow** — set up via the HA UI, no YAML required
-- Local polling every 30 seconds — no cloud dependency
+- **Sensors**: active zone name, active program number, remaining watering time
+- **Binary sensors**: currently watering, controller enabled/disabled, rain sensor
+- **Config flow**: set up via the HA UI, no YAML required
+- Local polling every 30 seconds, with no cloud dependency
 
 ## Supported Hardware
 
@@ -55,15 +55,15 @@ Copy `custom_components/irrigation_caddy/` into your HA `custom_components/` dir
 
 Click **Configure** on the integration card. You get a menu:
 
-- **Zones** — which of the controller's nine outputs appear in Home Assistant
-- **Run Now** — the run time for each selected zone, plus the fallback used by any zone
+- **Zones**: which of the controller's nine outputs appear in Home Assistant
+- **Run Now**: the run time for each selected zone, plus the fallback used by any zone
   that hasn't been given one. Sliders, 1–30 minutes (or the controller's `maxZRunTime`
   if that is lower)
-- **Edit Program 1 / 2 / 3** — the full schedule editor (see below)
-- **Who can edit schedules** — optionally limit schedule editing to administrators
+- **Edit Program 1 / 2 / 3**: the full schedule editor (see below)
+- **Who can edit schedules**: optionally limit schedule editing to administrators
 
 Zones you don't select get no switch, no duration slider, and no field in the program
-editors — so to add a zone to a program, select it under **Zones** first. Deselecting a
+editors, so to add a zone to a program, select it under **Zones** first. Deselecting a
 zone never rewrites a saved schedule: the controller keeps whatever duration it already
 had for that zone.
 
@@ -98,16 +98,16 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 > any zone watered by a program, plus any zone you've renamed on the controller. Zones
 > still carrying the firmware's placeholder name (`Zone 6`, `Zone 7`…) and used by no
 > program are hidden, and their switches and duration entities are removed from the
-> registry. Change the selection under **Configure → Zones** at any time — saving reloads
+> registry. Change the selection under **Configure → Zones** at any time; saving reloads
 > the integration. Run Now durations are now 1–30 minute sliders; a longer value set
 > previously is clamped to 30.
 >
 > **Upgrading to v1.4.0.** The "Zones" device is now called **Run Now**, matching the
-> controller's own web UI. The `button.run_zone_N_now` buttons are gone — use the zone
+> controller's own web UI. The `button.run_zone_N_now` buttons are gone; use the zone
 > switches instead, and update any automation that pressed one. The old
-> `number.zone_run_duration` keeps its entity id and history — it is now labelled
+> `number.zone_run_duration` keeps its entity id and history: it is now labelled
 > *Default Run Duration*, and the new per-zone durations override it.
-> HA will show the removed buttons as restored/unavailable — delete them from
+> HA will show the removed buttons as restored/unavailable; delete them from
 > Settings → Devices & Services → Entities.
 >
 > Upgrading from ≤ v1.1.x as well: the original zone and program-run switches were replaced
@@ -115,7 +115,7 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 
 ## Editing Schedules
 
-Three routes, all writing straight to the controller through one safe write path: every
+Three routes, all writing straight to the controller through one write path: every
 read and write is serialised (the controller is a small single-threaded device), a save
 is refused while that program is running, and the controller is read back afterwards to
 confirm it stored what was sent.
@@ -153,18 +153,18 @@ The form is pre-filled from a fresh read of the controller, shows the current sc
 its description, and refuses to save if someone changed the program on the controller's own
 web UI while you were editing (it reloads your changes against the new values instead).
 
-- **Program enabled** — arm or disarm the whole program
-- **Days mode** — *Chosen days*, *every even date*, *every odd date* or *every N days*. The
+- **Program enabled**: arm or disarm the whole program
+- **Days mode**: *Chosen days*, *every even date*, *every odd date* or *every N days*. The
   three filter modes water on all seven days. A program that has days **and** a date filter
   set on the controller shows a "keep as set on the controller" option and is left alone
   unless you pick another mode
-- **Start time 1 (always on)** — the controller cannot turn its first start slot off, so this
+- **Start time 1 (always on)**: the controller cannot turn its first start slot off, so this
   field always needs a time (keep the program disabled if it shouldn't water). A slot at
   00:00 really is a midnight start
-- **Start time 2–5** — each has a time and an **active** box. Untick it to keep a time
+- **Start time 2–5**: each has a time and an **active** box. Untick it to keep a time
   without using it; clear the time to empty the slot
-- **Zone run time** — one box per selected zone; minutes, 0 to skip that zone. Capped at
-  the controller's own zone limit (`maxZRunTime`, 40 minutes by default) — schedules are
+- **Zone run time**: one box per selected zone; minutes, 0 to skip that zone. Capped at
+  the controller's own zone limit (`maxZRunTime`, 40 minutes by default); schedules are
   not held to the 30-minute Run Now slider limit. Zones hidden under **Zones** keep their
   time
 
@@ -218,7 +218,7 @@ verified against its real scheduler.
 
 `calendar.programs_schedule` lists the scheduled runs of all three programs, from today on. It is
 worked out from the schedules stored on the controller (no extra traffic to the device) and is
-read-only. It does not invent history: earlier days are not listed. `sensor.programs_next_watering`
+read-only. Earlier days are not listed. `sensor.programs_next_watering`
 is the next start time; its `will_run` attribute is false, with a `reason`, when the controller is
 switched off or its rain sensor is wet. Times for even/odd, every-N and partial-day programs follow
 the controller's own calendar and have not been verified against its real scheduler.
@@ -233,8 +233,8 @@ stops anything running at that moment. `irrigation_caddy.cancel_rain_delay` ends
 - Only what the delay switched off is switched back on: a controller that was already off stays off.
 - Switching the controller on during a delay (from HA or at the controller) ends the delay.
   Switching it off with the System switch in HA keeps it off afterwards.
-- The delay survives a Home Assistant restart. **The controller cannot time it itself: if Home
-  Assistant is down when a delay ends, watering stays off until Home Assistant is back.**
+- The delay survives a Home Assistant restart. The controller cannot time it itself: if Home
+  Assistant is down when a delay ends, watering stays off until Home Assistant is back.
 - A delay that is already active is only extended; cancel it to shorten it.
 - Switching the controller off *at the controller itself* during a delay cannot be told apart from the
   delay, so it is switched back on when the delay ends. Use the System switch in HA to keep it off.
@@ -286,25 +286,25 @@ The Irrigation Caddy uses an undocumented HTTP/JSON API. All write payloads in
 this integration were captured from the device's own web UI (firmware
 ICEthS1-2.0.197) and verified by round-trip testing against a live device:
 
-- `GET /status.json` — zone and program status
-- `GET /zoneNames.json` — zone names
-- `GET /programData.json` — schedule data
-- `GET /settingsVars.json` — firmware version, max zone run time
-- `GET /js/indexVarsDyn.js?program=N` — per-program view variables. The `?program=`
-  parameter is mandatory: without it the device returns whichever program it last had
-  selected. `program=4` is the Run Now pseudo-program
-- `POST /runProgram.htm` — run a program now (`pgmNum`, `doProgram=1`, `runNow=true`)
-- `POST /program.htm` — save program schedule / run-now zone durations
-- `POST /stopSprinklers.htm` — stop watering (`stop=active`) or disable system (`stop=off`)
-- `POST /runSprinklers.htm` — re-enable the system (`run=run`)
+| Endpoint | Purpose |
+|---|---|
+| `GET /status.json` | Zone and program status |
+| `GET /zoneNames.json` | Zone names |
+| `GET /programData.json` | Schedule data |
+| `GET /settingsVars.json` | Firmware version, max zone run time |
+| `GET /js/indexVarsDyn.js?program=N` | Per-program view variables. The `?program=` parameter is mandatory: without it the device returns whichever program it last had selected. `program=4` is the Run Now pseudo-program |
+| `POST /runProgram.htm` | Run a program now (`pgmNum`, `doProgram=1`, `runNow=true`) |
+| `POST /program.htm` | Save program schedule / run-now zone durations |
+| `POST /stopSprinklers.htm` | Stop watering (`stop=active`) or disable system (`stop=off`) |
+| `POST /runSprinklers.htm` | Re-enable the system (`run=run`) |
 
 The controller also answers UDP discovery on port 30303 (broadcast
-`"Discovery: Who is out there?"`), though this integration doesn't use it — enter the
+`"Discovery: Who is out there?"`), though this integration doesn't use it; enter the
 host manually.
 
 ## Contributing
 
-PRs welcome! The API has quirks across firmware versions — if your device behaves differently, please open an issue with your firmware version and the raw JSON from `/status.json`.
+PRs welcome! The API has quirks across firmware versions; if your device behaves differently, please open an issue with your firmware version and the raw JSON from `/status.json`.
 
 ## License
 
