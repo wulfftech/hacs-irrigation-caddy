@@ -1,7 +1,7 @@
 # Schedule editing v2 — assessment and design (draft 3)
 
 Status: revised after an independent review (Opus) and then after the Program 3 firmware tests
-(2026-12-02, results in §7). Nothing here is implemented. Review findings that changed the design
+(2026-12-02, results in §7). Mostly implemented: the write path and editors in 1.6.0, the card in 1.7.0, the calendar and next-watering sensor in 1.8.0. The text below is the design as proposed, and the code differs from it in places. Review findings that changed the design
 are in §6; the draft-1 text is superseded by this one.
 
 **Headline results of the Program 3 tests:** (1) the firmware reads `stHr/stMin/merid` and ignores
