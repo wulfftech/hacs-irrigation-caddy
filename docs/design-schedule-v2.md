@@ -3,7 +3,7 @@
 Status: revised after an independent review (Opus) and then after the Program 3 firmware tests
 (2026-12-02, results in §7). Mostly implemented: the write path and editors in 1.6.0, the card in 1.7.0, the calendar and next-watering sensor in 1.8.0. The text below is the design as proposed, and the code differs from it in places. Review findings that changed the design
 are in §6; the draft-1 text is superseded by this one.
-Not built: the time-zone Repairs issue, the diagnostics platform, the per-slot `armed` field of `set_program`.
+Not built: the time-zone Repairs issue, the diagnostics platform, the per-slot `armed` field of `set_program`, the card's program tabs, the card's preview of upcoming runs while editing.
 
 **Headline results of the Program 3 tests:** (1) the firmware reads `stHr/stMin/merid` and ignores
 the `startTime{i}` text, so v1 does *not* destroy parked start times; (2) v1 *does* clear an
