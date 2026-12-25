@@ -79,7 +79,7 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 | `button.run_program_N_now` × 3 | Button | Trigger that program's schedule immediately |
 | `button.stop_watering` | Button | Stop the active zone (system stays enabled) |
 | `button.repeat_run_now` | Button | Replay the last manual watering's zone durations |
-| `switch.system` | Switch | Master ON/OFF (disables all watering when off) |
+| `switch.system` | Switch | Master ON/OFF (disables all watering when off). Switching it on again resumes a run that OFF interrupted |
 | `switch.program_N_enabled` × 3 | Switch | Arm/disarm each program's schedule |
 | `sensor.program_N_state` × 3 | Sensor | `running` / `enabled` / `disabled` + schedule attributes |
 | `sensor.run_now_state` | Sensor | `running` while a manual run is active + stored Run Now durations |
@@ -230,6 +230,9 @@ the controller's own calendar and have not been verified against its real schedu
 this switches the whole controller off, like its System OFF button, and back on afterwards. That also
 stops anything running at that moment. `irrigation_caddy.cancel_rain_delay` ends it early.
 
+- The controller resumes a run that System OFF interrupted, with the time it had left, when it is switched
+  back on. Its own ON button does the same. Seen seconds after the OFF; not tried hours later. Press
+  **Stop watering** after switching on if the run should not finish.
 - Only what the delay switched off is switched back on: a controller that was already off stays off.
 - Switching the controller on during a delay (from HA or at the controller) ends the delay.
   Switching it off with the System switch in HA keeps it off afterwards.
