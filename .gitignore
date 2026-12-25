@@ -7,3 +7,10 @@ __pycache__/
 
 # Editor/assistant chat exports
 *Copilot Chat*.md
+
+# Agent and dev-process docs stay local.
+AGENTS.md
+CLAUDE.md
+TLDR.md
+.claude/
+.agents/
