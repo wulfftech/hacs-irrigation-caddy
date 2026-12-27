@@ -42,6 +42,8 @@ def _stub_homeassistant():
         """Just enough of a CoordinatorEntity for the switches and buttons."""
 
         _attr_name = None
+        _context = None
+        hass = None
         writes = 0
 
         def __class_getitem__(cls, item):
@@ -64,7 +66,7 @@ def _stub_homeassistant():
         pass
 
     mod("homeassistant")
-    mod("homeassistant.core", HomeAssistant=object)
+    mod("homeassistant.core", HomeAssistant=object, Context=object)
     mod("homeassistant.config_entries", ConfigEntry=object)
     mod("homeassistant.exceptions", HomeAssistantError=HomeAssistantError)
     mod("homeassistant.components")
@@ -142,7 +144,7 @@ def _stub_homeassistant_setup():
         def async_create_entry(self, **kwargs):
             return {"type": "create_entry", **kwargs}
 
-        async def async_set_unique_id(self, unique_id):
+        async def async_set_unique_id(self, unique_id, raise_on_progress=True):
             self.unique_id = unique_id
 
         def _abort_if_unique_id_configured(self):
@@ -153,7 +155,25 @@ def _stub_homeassistant_setup():
 
     mod("homeassistant.config_entries", ConfigFlow=ConfigFlow, OptionsFlow=type("OptionsFlow", (), {}))
     mod("homeassistant.data_entry_flow", FlowResult=dict)
-    mod("homeassistant.helpers.selector")
+    class Selector:
+        def __init__(self, config):
+            self.config = config
+
+        def __call__(self, value):
+            return value
+
+    mod(
+        "homeassistant.helpers.selector",
+        SelectSelector=Selector,
+        SelectSelectorConfig=types.SimpleNamespace,
+        SelectOptionDict=dict,
+        SelectSelectorMode=plain("SelectSelectorMode", "LIST", "DROPDOWN"),
+    )
+
+    async def broadcast_addresses(hass):
+        return {"255.255.255.255"}
+
+    mod("homeassistant.components.network", async_get_ipv4_broadcast_addresses=broadcast_addresses)
     mod("homeassistant.components.frontend", add_extra_js_url=lambda hass, url: None)
     mod(
         "homeassistant.components.persistent_notification",

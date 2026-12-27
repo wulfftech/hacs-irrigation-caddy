@@ -662,6 +662,10 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
     def _now() -> datetime:
         return datetime.now(timezone.utc)
 
+    @property
+    def rain_delay_active(self) -> bool:
+        return self.rain_delay is not None and self.rain_delay.until > self._now()
+
     async def async_load_rain_delay(self) -> None:
         if self.delay_store is not None:
             self.rain_delay = raindelay.RainDelay.from_json(await self.delay_store.async_load())

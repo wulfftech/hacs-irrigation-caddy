@@ -1,11 +1,18 @@
-"""Which controller a request is for, and whether the caller may edit its schedules."""
+"""Which controller a request is for, and whether the caller may change what it waters."""
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_ADMIN_ONLY_EDIT, DOMAIN
 from .coordinator import IrrigationCaddyCoordinator
+
+
+class NotAllowed(HomeAssistantError):
+    """The caller is not an administrator and the option asks for one."""
+
+
+RAIN_DELAY_DENIED = "Only administrators can set or cancel a rain delay"
 
 
 def resolve(hass: HomeAssistant, entry_id: str | None = None) -> tuple[str, IrrigationCaddyCoordinator]:
@@ -30,8 +37,25 @@ def resolve(hass: HomeAssistant, entry_id: str | None = None) -> tuple[str, Irri
     return only, coordinators[only]
 
 
+async def async_require_admin(
+    hass: HomeAssistant, entry_id: str, context: Context | None, message: str
+) -> None:
+    """Refuse with ``message`` if the "Only administrators" option bars this caller.
+
+    Calls with no user (automations, the system) are always allowed; a call made
+    by a person, including through a script they ran, carries their id.
+    """
+    user_id = context.user_id if context is not None else None
+    is_admin = None
+    if user_id is not None:
+        user = await hass.auth.async_get_user(user_id)
+        is_admin = bool(user and user.is_admin)
+    if not edit_allowed(hass, entry_id, is_admin):
+        raise NotAllowed(message)
+
+
 def edit_allowed(hass: HomeAssistant, entry_id: str, is_admin: bool | None) -> bool:
-    """Whether a caller may edit schedules.
+    """Whether a caller may edit schedules and rain delays.
 
     ``is_admin`` None means "no user" (an automation or the system), which is
     always allowed. With the "Only administrators can edit schedules" option on,

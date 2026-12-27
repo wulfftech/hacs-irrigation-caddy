@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .access import RAIN_DELAY_DENIED, async_require_admin
 from .const import DOMAIN, MAX_PROGRAMS
 from .coordinator import IrrigationCaddyCoordinator, describe_failure
 from .device_info import programs_device_info, system_device_info
@@ -130,10 +131,13 @@ class IrrigationCaddyRainDelayButton(CoordinatorEntity[IrrigationCaddyCoordinato
 
     def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
+        self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_rain_delay_24h"
         self._attr_device_info = programs_device_info(entry)
 
     async def async_press(self) -> None:
+        # HA sets the caller's context on the entity just before the press.
+        await async_require_admin(self.hass, self._entry.entry_id, self._context, RAIN_DELAY_DENIED)
         try:
             await self.coordinator.async_set_rain_delay(
                 dt_util.utcnow() + timedelta(hours=24), "Set from Home Assistant"
@@ -151,10 +155,12 @@ class IrrigationCaddyCancelRainDelayButton(CoordinatorEntity[IrrigationCaddyCoor
 
     def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
+        self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_rain_delay_cancel"
         self._attr_device_info = programs_device_info(entry)
 
     async def async_press(self) -> None:
+        await async_require_admin(self.hass, self._entry.entry_id, self._context, RAIN_DELAY_DENIED)
         try:
             await self.coordinator.async_cancel_rain_delay()
         except Exception as err:
