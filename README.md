@@ -22,7 +22,7 @@ A Home Assistant custom integration for the **KGControls Irrigation Caddy S1** (
   schedule (days, start times, per-zone durations) exposed as attributes
 - **Sensors**: active zone name, active program number, remaining watering time
 - **Binary sensors**: currently watering, controller enabled/disabled, rain sensor
-- **Config flow**: set up via the HA UI, no YAML required
+- **Config flow**: set up via the HA UI, no YAML required; finds controllers on the local network
 - Local polling every 30 seconds, with no cloud dependency
 
 ## Supported Hardware
@@ -48,8 +48,15 @@ Copy `custom_components/irrigation_caddy/` into your HA `custom_components/` dir
 
 1. Go to **Settings → Devices & Services → Add Integration**
 2. Search for **Irrigation Caddy**
-3. Enter your controller's hostname or IP address (e.g. `icaddy.local` or `192.168.1.x`)
+3. Pick your controller from those found on the network, or choose **Enter address** and type its
+   hostname or IP address (e.g. `icaddy.local` or `192.0.2.10`). The address form also opens when
+   none is found
 4. Click **Submit**
+
+The search is a UDP broadcast (port 30303), so it only finds controllers on the same network
+segment as Home Assistant; across VLANs or subnets, enter the address. Home Assistant may also
+show a controller as **Discovered** when it sees its DHCP details. Controllers already set up
+are not offered again.
 
 ## Configure
 
@@ -60,7 +67,7 @@ Click **Configure** on the integration card. You get a menu:
   that hasn't been given one. Sliders, 1–30 minutes (or the controller's `maxZRunTime`
   if that is lower)
 - **Edit Program 1 / 2 / 3**: the full schedule editor (see below)
-- **Who can edit schedules**: optionally limit schedule editing to administrators
+- **Who can edit schedules**: optionally limit schedule editing and rain delays to administrators
 
 Zones you don't select get no switch, no duration slider, and no field in the program
 editors, so to add a zone to a program, select it under **Zones** first. Deselecting a
@@ -197,7 +204,7 @@ Fields:
 | `zone_durations` | map zone→minutes | shown zones not listed are skipped; zones hidden under **Zones** keep their time |
 
 The service is available to every Home Assistant user (and to scripts they run). Turn on
-**Configure → Who can edit schedules** to limit it to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.
+**Configure → Who can edit schedules** to limit it, and [rain delays](#rain-delay), to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.
 
 The current schedule is visible on `sensor.program_N_state`: the classic attributes, plus a
 structured `schedule` attribute (days, day filter, all five start slots with their active state,
@@ -229,6 +236,14 @@ the controller's own calendar and have not been verified against its real schedu
 `until: "2026-12-04 23:59:00"`, at most 7 days). The controller has no rain delay of its own, so
 this switches the whole controller off, like its System OFF button, and back on afterwards. That also
 stops anything running at that moment. `irrigation_caddy.cancel_rain_delay` ends it early.
+
+With **Configure → Who can edit schedules** limited to administrators, only they can set or cancel
+a delay (the two actions, the two buttons, and switching **System** on during a delay, which ends it).
+Automations and the forecast blueprint still work. A script run by a person counts as that person.
+Switching **System** off stays open to everyone.
+
+> **Upgrading to v2.1.0.** If you limit schedule editing to administrators, other users can no longer
+> set or cancel a rain delay.
 
 - The controller resumes a run that System OFF interrupted, with the time it had left, when it is switched
   back on. Its own ON button does the same. Seen seconds after the OFF; not tried hours later. Press
@@ -301,9 +316,10 @@ ICEthS1-2.0.197) and verified by round-trip testing against a live device:
 | `POST /stopSprinklers.htm` | Stop watering (`stop=active`) or disable system (`stop=off`) |
 | `POST /runSprinklers.htm` | Re-enable the system (`run=run`) |
 
-The controller also answers UDP discovery on port 30303 (broadcast
-`"Discovery: Who is out there?"`), though this integration doesn't use it; enter the
-host manually.
+Setup finds controllers with UDP discovery on port 30303: a broadcast of
+`"Discovery: Who is out there?"` is answered with two CRLF-terminated lines, the name and the MAC
+address. Other devices on Microchip's network stack answer too, so only those with a matching
+`status.json` are offered.
 
 ## Contributing
 

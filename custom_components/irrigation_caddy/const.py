@@ -23,6 +23,7 @@ RUN_NOW_MAX_DURATION = 30
 
 CONF_HOST = "host"
 CONF_PORT = "port"
+CONF_MAC = "mac"                              # set when the controller was discovered
 CONF_ZONE_DURATION = "zone_duration"          # int minutes — fallback for every zone
 CONF_ZONE_DURATIONS = "zone_durations"        # {"<zone>": minutes} — per-zone overrides
 CONF_ENABLED_ZONES = "enabled_zones"          # [int] — zones that get entities in HA
