@@ -19,7 +19,7 @@ import voluptuous as vol
 
 from . import raindelay, schedule as sched
 from . import ws_api
-from .access import edit_allowed, resolve
+from .access import RAIN_DELAY_DENIED, NotAllowed, async_require_admin, resolve
 from .const import (
     CARD_URL,
     CONF_ENABLED_ZONES,
@@ -249,23 +249,11 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     except Exception:  # noqa: BLE001
         _LOGGER.exception("Could not register the Irrigation Caddy schedule card")
 
-    async def _check_edit_allowed(entry_id: str, call: ServiceCall) -> None:
-        """Enforce the "Only administrators can edit schedules" option.
-
-        Calls with no user (automations, the system) are always allowed; a call
-        made by a person, including through a script they ran, carries their id.
-        """
-        user_id = call.context.user_id
-        is_admin = None
-        if user_id is not None:
-            user = await hass.auth.async_get_user(user_id)
-            is_admin = bool(user and user.is_admin)
-        if not edit_allowed(hass, entry_id, is_admin):
-            raise HomeAssistantError("Only administrators can edit irrigation schedules")
-
     async def handle_set_program(call: ServiceCall) -> None:
         entry_id, coordinator = resolve(hass, _target(call))
-        await _check_edit_allowed(entry_id, call)
+        await async_require_admin(
+            hass, entry_id, call.context, "Only administrators can edit irrigation schedules"
+        )
         if coordinator.data is None:
             raise HomeAssistantError(
                 "Irrigation Caddy has no data yet — the controller is unreachable"
@@ -329,7 +317,10 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             until = dt_util.as_utc(call.data["until"])  # a time without a zone is HA's local time
         try:
             entry_id, coordinator = resolve(hass, target)
+            await async_require_admin(hass, entry_id, call.context, RAIN_DELAY_DENIED)
             await coordinator.async_set_rain_delay(until, call.data.get("reason", ""))
+        except NotAllowed:
+            raise  # a refusal, not a delay that should have happened: no notification
         except Exception as err:
             # An automation that fails here is easy to miss, and watering goes ahead.
             _notify(
@@ -343,7 +334,8 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             persistent_notification.async_dismiss(hass, f"{DOMAIN}_delay_failed")
 
     async def handle_cancel_rain_delay(call: ServiceCall) -> None:
-        _, coordinator = resolve(hass, _target(call))
+        entry_id, coordinator = resolve(hass, _target(call))
+        await async_require_admin(hass, entry_id, call.context, RAIN_DELAY_DENIED)
         try:
             await coordinator.async_cancel_rain_delay()
         except Exception as err:

@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import schedule as sched
+from .access import async_require_admin
 from .const import DOMAIN, MAX_PROGRAMS, OPTIMISTIC_TIMEOUT_SECONDS
 from .coordinator import IrrigationCaddyCoordinator, describe_failure
 from .device_info import programs_device_info, run_now_device_info, system_device_info
@@ -174,6 +175,11 @@ class IrrigationCaddySystemSwitch(CoordinatorEntity[IrrigationCaddyCoordinator],
         return self.coordinator.data.allow_run
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        if self.coordinator.rain_delay_active:  # switching on ends the delay
+            await async_require_admin(
+                self.hass, self._entry.entry_id, self._context,
+                "Only administrators can switch the system on during a rain delay",
+            )
         try:
             await self.coordinator.async_enable_system()
         except Exception as err:
