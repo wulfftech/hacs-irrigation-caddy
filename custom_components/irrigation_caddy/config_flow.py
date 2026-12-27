@@ -1,12 +1,15 @@
 """Config and options flows for the Irrigation Caddy integration."""
 from __future__ import annotations
 
+import asyncio
+import socket
 import time
 from typing import Any
 
 import aiohttp
 import voluptuous as vol
 
+from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
@@ -15,9 +18,11 @@ from homeassistant.helpers import selector
 import homeassistant.helpers.config_validation as cv
 
 from . import schedule as sched
+from .discovery import Found, async_discover, normalise_mac
 from .const import (
     CONF_ADMIN_ONLY_EDIT,
     CONF_ENABLED_ZONES,
+    CONF_MAC,
     CONF_ZONE_DURATION,
     CONF_ZONE_DURATIONS,
     DEFAULT_PORT,
@@ -48,6 +53,19 @@ DAY_LABELS = {
     "sat": "Saturday",
     "sun": "Sunday",
 }
+
+MANUAL = "manual"  # the "enter address" choice beside the controllers found
+
+
+async def _async_addresses(host: str) -> set[str]:
+    """The IPv4 addresses a configured host means, so a name and its address match."""
+    try:
+        found = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, None, family=socket.AF_INET), 2
+        )
+    except (OSError, UnicodeError, asyncio.TimeoutError):
+        return {host}
+    return {host, *(info[4][0] for info in found)}
 
 
 async def _async_test_connection(host: str, port: int) -> bool:
@@ -92,29 +110,117 @@ class IrrigationCaddyConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._found: dict[str, Found] = {}
+        self._dhcp: Found | None = None
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Offer the controllers that answer on the network, else ask for an address."""
+        targets = await network.async_get_ipv4_broadcast_addresses(self.hass)
+        replies = await async_discover(sorted(str(t) for t in targets))
+        new = await self._async_unconfigured(replies)
+        # Anything on Microchip's network stack answers: keep only controllers.
+        answers = await asyncio.gather(
+            *(_async_test_connection(found.host, DEFAULT_PORT) for found in new)
+        )
+        self._found = {found.host: found for found, ok in zip(new, answers) if ok}
+        if self._found:
+            return await self.async_step_pick()
+        return await self.async_step_manual()
+
+    async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            choice = user_input[CONF_HOST]
+            if choice == MANUAL:
+                return await self.async_step_manual()
+            await self.async_set_unique_id(f"{choice}:{DEFAULT_PORT}", raise_on_progress=False)
+            self._abort_if_unique_id_configured()
+            if await _async_test_connection(choice, DEFAULT_PORT):
+                return self._create(choice, DEFAULT_PORT, self._found[choice].mac)
+            errors["base"] = "cannot_connect"
+
+        options = [
+            selector.SelectOptionDict(value=found.host, label=f"{found.name} ({found.host})")
+            for found in self._found.values()
+        ]
+        options.append(selector.SelectOptionDict(value=MANUAL, label="Enter address"))
+        schema = vol.Schema({
+            vol.Required(CONF_HOST, default=options[0]["value"]): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.LIST,
+                    translation_key="controller",
+                )
+            ),
+        })
+        return self.async_show_form(step_id="pick", data_schema=schema, errors=errors)
+
+    async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             port = user_input.get(CONF_PORT, DEFAULT_PORT)
 
-            await self.async_set_unique_id(f"{host}:{port}")
+            await self.async_set_unique_id(f"{host}:{port}", raise_on_progress=False)
             self._abort_if_unique_id_configured()
 
             if await _async_test_connection(host, port):
-                return self.async_create_entry(
-                    title=f"Irrigation Caddy ({host})",
-                    data={CONF_HOST: host, CONF_PORT: port},
-                    # enabled_zones is deliberately left out: setup seeds it
-                    # from the controller's own programs and zone names, which
-                    # are not known until the first poll.
-                    options={CONF_ZONE_DURATION: DEFAULT_ZONE_DURATION},
-                )
+                return self._create(host, port)
             errors["base"] = "cannot_connect"
 
         return self.async_show_form(
-            step_id="user", data_schema=_address_schema("", DEFAULT_PORT), errors=errors
+            step_id="manual", data_schema=_address_schema("", DEFAULT_PORT), errors=errors
+        )
+
+    async def async_step_dhcp(self, discovery_info: Any) -> FlowResult:
+        """Home Assistant saw a controller's address (the matchers are in the manifest)."""
+        found = Found(
+            discovery_info.ip, discovery_info.hostname, normalise_mac(discovery_info.macaddress)
+        )
+        await self.async_set_unique_id(f"{found.host}:{DEFAULT_PORT}")
+        self._abort_if_unique_id_configured()
+        if not await self._async_unconfigured([found]):
+            return self.async_abort(reason="already_configured")
+        if not await _async_test_connection(found.host, DEFAULT_PORT):
+            return self.async_abort(reason="cannot_connect")
+        self._dhcp = found
+        self.context["title_placeholders"] = {"host": found.host}
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if user_input is not None:
+            return self._create(self._dhcp.host, DEFAULT_PORT, self._dhcp.mac)
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={"host": self._dhcp.host},
+        )
+
+    async def _async_unconfigured(self, found: list[Found]) -> list[Found]:
+        """Those not already set up, by MAC address or by what a configured host resolves to."""
+        macs: set[str] = set()
+        addresses: set[str] = set()
+        for entry in self._async_current_entries():
+            if mac := entry.data.get(CONF_MAC):
+                macs.add(mac)
+            if host := entry.data.get(CONF_HOST):
+                addresses |= await _async_addresses(host)
+        return [f for f in found if f.mac not in macs and f.host not in addresses]
+
+    def _create(self, host: str, port: int, mac: str | None = None) -> FlowResult:
+        data = {CONF_HOST: host, CONF_PORT: port}
+        if mac:
+            data[CONF_MAC] = mac
+        return self.async_create_entry(
+            title=f"Irrigation Caddy ({host})",
+            data=data,
+            # enabled_zones is deliberately left out: setup seeds it from the
+            # controller's own programs and zone names, which are not known
+            # until the first poll.
+            options={CONF_ZONE_DURATION: DEFAULT_ZONE_DURATION},
         )
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> FlowResult:
@@ -141,7 +247,12 @@ class IrrigationCaddyConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry,
                     unique_id=unique_id,
                     title=title,
-                    data={**entry.data, CONF_HOST: host, CONF_PORT: port},
+                    # A new address may be another controller: forget the old MAC.
+                    data={
+                        **{k: v for k, v in entry.data.items() if k != CONF_MAC},
+                        CONF_HOST: host,
+                        CONF_PORT: port,
+                    },
                 )
                 # Not async_update_reload_and_abort: newer HA deprecates it for an
                 # entry with an update listener, which this integration has.
