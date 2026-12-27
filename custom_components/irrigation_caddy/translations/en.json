@@ -14,7 +14,6 @@
       },
       "manual": {
         "title": "Connect to Irrigation Caddy",
-        "description": "Enter the hostname or IP address of your Irrigation Caddy controller.",
         "data": {
           "host": "Host / IP address",
           "port": "Port (default 80)"
@@ -34,8 +33,6 @@
     },
     "abort": {
       "already_configured": "This Irrigation Caddy is already configured.",
-      "already_in_progress": "This Irrigation Caddy is already being set up.",
-      "cannot_connect": "Unable to connect to the Irrigation Caddy. Check that the device is online.",
       "reconfigure_successful": "Address updated."
     }
   },
