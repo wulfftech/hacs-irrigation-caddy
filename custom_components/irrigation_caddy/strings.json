@@ -1,7 +1,18 @@
 {
   "config": {
+    "flow_title": "{host}",
     "step": {
-      "user": {
+      "pick": {
+        "title": "Connect to Irrigation Caddy",
+        "data": {
+          "host": "Controller"
+        }
+      },
+      "confirm": {
+        "title": "Connect to Irrigation Caddy",
+        "description": "{host}"
+      },
+      "manual": {
         "title": "Connect to Irrigation Caddy",
         "description": "Enter the hostname or IP address of your Irrigation Caddy controller.",
         "data": {
@@ -23,7 +34,16 @@
     },
     "abort": {
       "already_configured": "This Irrigation Caddy is already configured.",
+      "already_in_progress": "This Irrigation Caddy is already being set up.",
+      "cannot_connect": "Unable to connect to the Irrigation Caddy. Check that the device is online.",
       "reconfigure_successful": "Address updated."
+    }
+  },
+  "selector": {
+    "controller": {
+      "options": {
+        "manual": "Enter address"
+      }
     }
   },
   "options": {
@@ -148,9 +168,9 @@
       },
       "permissions": {
         "title": "Who can edit schedules",
-        "description": "By default any Home Assistant user can change watering schedules through the set_program service (including from scripts and dashboard buttons that call it). Turn this on to limit that to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.",
+        "description": "By default any Home Assistant user can change watering schedules through the set_program service (including from scripts and dashboard buttons that call it). Turn this on to limit that, and setting or cancelling a rain delay, to administrators. Automations are not affected, and neither are the program enable switches or the Run Now controls.",
         "data": {
-          "admin_only_edit": "Only administrators can edit schedules"
+          "admin_only_edit": "Only administrators can edit schedules and rain delays"
         }
       }
     },

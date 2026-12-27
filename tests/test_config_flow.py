@@ -48,7 +48,7 @@ def test_the_controller_is_accepted_and_added(flow_module):
     async def go():
         async with serve(Controls()) as port:
             flow = flow_module.IrrigationCaddyConfigFlow()
-            result = await flow.async_step_user({"host": " 127.0.0.1 ", "port": port})
+            result = await flow.async_step_manual({"host": " 127.0.0.1 ", "port": port})
             assert result["type"] == "create_entry"
             assert result["data"] == {"host": "127.0.0.1", "port": port}
     asyncio.run(go())
