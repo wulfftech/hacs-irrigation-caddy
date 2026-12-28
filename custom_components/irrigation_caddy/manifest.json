@@ -7,9 +7,9 @@
   "config_flow": true,
   "dependencies": ["frontend", "http", "network", "websocket_api"],
   "dhcp": [{ "hostname": "irrigationcaddy*", "macaddress": "0004A3*" }],
-  "documentation": "https://github.com/wulfftech/hacs-irrigation-caddy",
+  "documentation": "https://github.com/wulfftech/irrigation-caddy",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/wulfftech/hacs-irrigation-caddy/issues",
+  "issue_tracker": "https://github.com/wulfftech/irrigation-caddy/issues",
   "requirements": [],
   "version": "2.1.0"
 }
