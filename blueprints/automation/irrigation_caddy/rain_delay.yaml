@@ -6,7 +6,7 @@ blueprint:
     controller is switched back on when the delay ends. Needs the Irrigation Caddy
     integration 1.9.0 or later and a weather entity with a daily forecast.
   domain: automation
-  source_url: https://github.com/wulfftech/hacs-irrigation-caddy/blob/main/blueprints/automation/irrigation_caddy/rain_delay.yaml
+  source_url: https://github.com/wulfftech/irrigation-caddy/blob/main/blueprints/automation/irrigation_caddy/rain_delay.yaml
   input:
     weather_entity:
       name: Weather

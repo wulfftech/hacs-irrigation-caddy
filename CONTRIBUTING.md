@@ -1,4 +1,4 @@
-# Contributing to hacs-irrigation-caddy
+# Contributing to irrigation-caddy
 
 Thanks for taking the time to contribute! This is a community-maintained integration and all help is welcome.
 
@@ -6,8 +6,8 @@ Thanks for taking the time to contribute! This is a community-maintained integra
 
 | Contribution | How |
 |---|---|
-| 🐛 **Bug reports** | Open a [bug report issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=bug_report.md) |
-| 💡 **Feature requests** | Open a [feature request issue](https://github.com/wulfftech/hacs-irrigation-caddy/issues/new?template=feature_request.md) |
+| 🐛 **Bug reports** | Open a [bug report issue](https://github.com/wulfftech/irrigation-caddy/issues/new?template=bug_report.md) |
+| 💡 **Feature requests** | Open a [feature request issue](https://github.com/wulfftech/irrigation-caddy/issues/new?template=feature_request.md) |
 | 🔧 **Pull requests** | Fix bugs or add features (see below) |
 | 📖 **Documentation** | Improve the README or add examples |
 | 🧪 **Testing** | Test on different firmware versions and report findings |

@@ -14,11 +14,11 @@ Older releases are not actively maintained. Please update to the latest version 
 
 If you discover a security vulnerability, please report it privately via GitHub:
 
-1. Go to the [Security tab](https://github.com/wulfftech/hacs-irrigation-caddy/security) of this repository
+1. Go to the [Security tab](https://github.com/wulfftech/irrigation-caddy/security) of this repository
 2. Click **"Report a vulnerability"**
 3. Fill in the details and submit
 
-You can also email **hello@wulfftech.com.au** with the subject line `[SECURITY] hacs-irrigation-caddy`.
+You can also email **hello@wulfftech.com.au** with the subject line `[SECURITY] irrigation-caddy`.
 
 ## What to Include
 
