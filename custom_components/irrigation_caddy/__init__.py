@@ -12,6 +12,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -30,6 +31,7 @@ from .const import (
     VERSION,
 )
 from .coordinator import IrrigationCaddyCoordinator
+from .device_info import system_device_fields
 from .options import derive_enabled_zones, enabled_zones
 
 _LOGGER = logging.getLogger(__name__)
@@ -190,6 +192,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator.enabled_zones = enabled_zones(entry, max_zones)
     _purge_hidden_zone_entities(hass, entry, coordinator.enabled_zones)
+
+    # Registered before the platforms: the Run Now and Programs devices name it
+    # as their parent by its registry id.
+    coordinator.system_device_id = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        **system_device_fields(host, port, entry, coordinator.data.firmware_version),
+    ).id
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

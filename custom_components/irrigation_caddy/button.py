@@ -37,9 +37,8 @@ async def async_setup_entry(
 
 
 class IrrigationCaddyStopButton(CoordinatorEntity[IrrigationCaddyCoordinator], ButtonEntity):
-    """Stop the currently watering zone without disabling the system.
+    """End the run in progress without disabling the system.
 
-    Posts stop=active (verified): halts watering but leaves allowRun=true.
     The System switch is what turns the whole controller on/off.
     """
 
@@ -85,7 +84,7 @@ class IrrigationCaddyProgramRunButton(CoordinatorEntity[IrrigationCaddyCoordinat
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_program_{program}_run"
         self._attr_name = f"Run Program {program} Now"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     async def async_press(self) -> None:
         try:
@@ -111,7 +110,7 @@ class IrrigationCaddyRunNowRepeatButton(CoordinatorEntity[IrrigationCaddyCoordin
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_run_now_repeat"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     async def async_press(self) -> None:
         try:
@@ -133,7 +132,7 @@ class IrrigationCaddyRainDelayButton(CoordinatorEntity[IrrigationCaddyCoordinato
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_rain_delay_24h"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     async def async_press(self) -> None:
         # HA sets the caller's context on the entity just before the press.
@@ -157,7 +156,7 @@ class IrrigationCaddyCancelRainDelayButton(CoordinatorEntity[IrrigationCaddyCoor
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_rain_delay_cancel"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     async def async_press(self) -> None:
         await async_require_admin(self.hass, self._entry.entry_id, self._context, RAIN_DELAY_DENIED)

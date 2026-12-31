@@ -56,6 +56,7 @@ def test_the_services(init, service, data, called, user, admin_only, allowed):  
 
 class Controller:
     data = None
+    system_device_id = "controller-device"
 
     def __init__(self, delayed=True):
         self.calls = []

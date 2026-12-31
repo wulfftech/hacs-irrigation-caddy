@@ -3,7 +3,7 @@
 Events are worked out from the schedules stored on the controller (the same data
 the program sensors show), so they cost no extra requests to the device and change
 as soon as a schedule is saved. The controller's own calendar.json is not used: it
-is wrong for any program that does not run every day (docs/design-schedule-v2.md).
+is wrong for any program that does not run every day.
 Editing events is not offered; use the schedule card or the program editors.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ class IrrigationCaddyScheduleCalendar(CoordinatorEntity[IrrigationCaddyCoordinat
     def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_schedule_calendar"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     @property
     def event(self) -> CalendarEvent | None:

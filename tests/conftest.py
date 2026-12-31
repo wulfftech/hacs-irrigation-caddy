@@ -2,7 +2,7 @@
 
 homeassistant is stubbed so the suite runs with only the packages in requirements_test.txt,
 and the package is registered without executing its __init__ (which imports HA).
-Fixtures reflect behaviour observed on firmware ICEthS1-2.0.197 (docs/).
+Fixtures reflect behaviour observed on firmware ICEthS1-2.0.197.
 """
 import importlib
 import sys
@@ -214,6 +214,10 @@ def _stub_homeassistant_setup():
         has_at_least_one_key=lambda *keys: (
             lambda v: v if any(k in v for k in keys) else (_ for _ in ()).throw(vol.Invalid("missing"))
         ),
+    )
+    mod(
+        "homeassistant.helpers.device_registry",
+        async_get=lambda hass: hass.devices,
     )
     mod(
         "homeassistant.helpers.entity_registry",

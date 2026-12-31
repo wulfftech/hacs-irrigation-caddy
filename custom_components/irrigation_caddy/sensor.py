@@ -124,7 +124,7 @@ class IrrigationCaddyProgramStateSensor(CoordinatorEntity[IrrigationCaddyCoordin
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_program_{program}_state"
         self._attr_name = f"Program {program} State"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     def _current_program(self) -> dict | None:
         data = self.coordinator.data
@@ -191,7 +191,7 @@ class IrrigationCaddyRunNowSensor(CoordinatorEntity[IrrigationCaddyCoordinator],
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_run_now_state"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     @property
     def native_value(self) -> str:
@@ -284,7 +284,7 @@ class IrrigationCaddyNextWateringSensor(CoordinatorEntity[IrrigationCaddyCoordin
     def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_next_watering"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     @property
     def native_value(self) -> datetime | None:
@@ -314,7 +314,7 @@ class IrrigationCaddyRainDelaySensor(CoordinatorEntity[IrrigationCaddyCoordinato
     def __init__(self, coordinator: IrrigationCaddyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_rain_delay_until"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
 
     @property
     def native_value(self) -> datetime | None:

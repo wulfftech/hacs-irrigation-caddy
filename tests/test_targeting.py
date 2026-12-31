@@ -45,10 +45,19 @@ class Hass:
         self.notifications: dict = {}
         self.stored: dict = {}
         self.handlers: dict = {}
+        self.registered: list = []  # devices added to the registry
+        self.forwarded: list = []   # (entry id, devices registered by then)
         entries_by_id = {e.entry_id: e for e in entries}
 
         async def forward(entry, platforms):
+            self.forwarded.append((entry.entry_id, len(self.registered)))
             return True
+
+        def get_or_create(**device):
+            self.registered.append(device)
+            return types.SimpleNamespace(id=f"device-{device['config_entry_id']}")
+
+        self.devices = types.SimpleNamespace(async_get_or_create=get_or_create)
 
         def register(domain, name, handler, schema):
             self.handlers[name] = (handler, schema)
@@ -172,6 +181,33 @@ def test_notifications_are_per_controller(init, monkeypatch):
         alerts["b"](False)
         assert list(hass.notifications) == ["irrigation_caddy_restore_failed_a"]
     run(go())
+
+
+def test_the_controller_device_is_registered_before_its_sub_devices(init, monkeypatch):
+    monkeypatch.setattr(init.IrrigationCaddyCoordinator, "async_config_entry_first_refresh", no_poll)
+
+    async def go():
+        entry = Entry("a")
+        hass = Hass(entry)
+        await init.async_setup_entry(hass, entry)
+        (device,) = hass.registered
+        assert device["identifiers"] == {("irrigation_caddy", "a")}
+        assert device["name"] == "Irrigation Caddy"
+        assert hass.forwarded == [("a", 1)]  # the platforms come after it
+        assert hass.data["irrigation_caddy"]["a"].system_device_id == "device-a"
+    run(go())
+
+
+@pytest.mark.parametrize("by_id", [True, False])
+def test_sub_devices_name_their_parent(init, monkeypatch, by_id):
+    info = importlib.import_module("irrigation_caddy.device_info")
+    monkeypatch.setattr(info, "_HAS_VIA_DEVICE_ID", by_id)
+    for build in (info.run_now_device_info, info.programs_device_info):
+        device = build(Entry("a"), "device-a")
+        if by_id:
+            assert device["via_device_id"] == "device-a" and "via_device" not in device
+        else:
+            assert device["via_device"] == ("irrigation_caddy", "a") and "via_device_id" not in device
 
 
 def test_the_service_descriptions_offer_the_controller():

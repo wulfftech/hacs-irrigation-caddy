@@ -60,7 +60,7 @@ class IrrigationCaddyZoneSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], S
         self._zone = zone
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_zone_{zone}_switch"
-        self._attr_device_info = run_now_device_info(entry)
+        self._attr_device_info = run_now_device_info(entry, coordinator.system_device_id)
         # Commanded state, held only until the device confirms it or the grace
         # window lapses. The controller needs a few seconds to reflect a run in
         # status.json, and without this the switch would snap straight back.
@@ -217,7 +217,7 @@ class IrrigationCaddyProgramEnableSwitch(CoordinatorEntity[IrrigationCaddyCoordi
         self._attr_unique_id = f"{entry.entry_id}_program_{program}_enable"
         self._attr_name = f"Program {program} Enabled"
         self._attr_icon = "mdi:calendar-check-outline"
-        self._attr_device_info = programs_device_info(entry)
+        self._attr_device_info = programs_device_info(entry, coordinator.system_device_id)
         # Optimistic state so the switch responds instantly; corrected on next
         # coordinator refresh (which each command triggers immediately).
         self._optimistic_state: bool | None = None

@@ -63,7 +63,7 @@ class IrrigationCaddyDefaultDurationNumber(_DurationNumber):
         # Unchanged from when this was the only duration entity, so existing
         # dashboards and automations keep working after the per-zone split.
         self._attr_unique_id = f"{entry.entry_id}_zone_duration"
-        self._attr_device_info = run_now_device_info(entry)
+        self._attr_device_info = run_now_device_info(entry, coordinator.system_device_id)
 
     @property
     def native_value(self) -> float:
@@ -90,7 +90,7 @@ class IrrigationCaddyZoneDurationNumber(_DurationNumber):
         self._entry = entry
         self._zone = zone
         self._attr_unique_id = f"{entry.entry_id}_zone_{zone}_duration"
-        self._attr_device_info = run_now_device_info(entry)
+        self._attr_device_info = run_now_device_info(entry, coordinator.system_device_id)
 
     @property
     def name(self) -> str:

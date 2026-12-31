@@ -429,11 +429,11 @@ class IrrigationCaddyOptionsFlow(OptionsFlow):
     # One thin step per program because the flow manager dispatches on the step
     # id; they all share _async_program_step.
     #
-    # Editing rules (docs/design-editor-ux.md section 4): the first start slot is
-    # always on, so it is a required field and can never be blank; later slots
-    # show their parked times with an arm checkbox; a day filter set on the
-    # controller is shown and kept; hidden zones keep their minutes; the form is
-    # prefilled from a fresh read of the controller, and the save is refused if
+    # Editing rules: the first start slot is always on, so it is a required field
+    # and can never be blank; later slots show their parked times with an arm
+    # checkbox; a day filter set on the controller is shown and kept; hidden
+    # zones keep their minutes; the form is prefilled from a fresh read of the
+    # controller, and the save is refused if
     # the stored schedule changed in the meantime.
 
     async def async_step_program_1(self, user_input: dict[str, Any] | None = None) -> FlowResult:

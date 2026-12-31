@@ -1,7 +1,6 @@
 """Pure schedule model for the Irrigation Caddy. No homeassistant imports.
 
-Everything here is derived from what was observed on firmware ICEthS1-2.0.197
-(see docs/design-schedule-v2.md, sections 2 and 7):
+Everything here is derived from what was observed on firmware ICEthS1-2.0.197:
 
 * Start slot 0 has no arm checkbox in the controller's web UI: it is always on.
   Slots 1-4 have one, and a disarmed slot keeps its time ("parked").
