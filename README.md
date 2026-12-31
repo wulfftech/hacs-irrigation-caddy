@@ -251,7 +251,7 @@ Switching **System** off stays open to everyone.
 - A run started by the controller's own schedule cannot be ended while the system is off. Switched on
   before that run's scheduled end, it carries on from where the clock says it should be. To end it, press
   **Stop Watering** with the system on.
-- System OFF **at the controller** ends nothing: any run comes back if switched on before its end.
+- System OFF **at the controller** ends nothing: a run can come back when the system is switched on.
 - Stop Watering, System OFF and a rain delay clear the controller's memory of the last manual run, so
   **Repeat Run Now** then has nothing to repeat.
 - Only what the delay switched off is switched back on: a controller that was already off stays off.

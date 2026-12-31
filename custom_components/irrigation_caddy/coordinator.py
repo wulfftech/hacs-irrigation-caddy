@@ -59,7 +59,7 @@ SYSTEM_RETRY_SECONDS = 2.0
 # Stop Watering: tries to see the controller idle, and the longest it keeps at it.
 # It takes two idle readings in a row, because status.json reads idle for up to a
 # second between the zones of a run.
-END_RUN_ATTEMPTS = MAX_ZONES + 5
+END_RUN_ATTEMPTS = 2 * MAX_ZONES + 2
 END_RUN_SECONDS = 45.0
 # For this long after commanding the system, trust the command over status.json.
 SYSTEM_COMMAND_TRUST_SECONDS = 10
@@ -84,7 +84,7 @@ EMPTY_RUN = {
 }
 
 # Why a run or a switch-on that was still waiting for its turn was not sent.
-SUPERSEDED = "Not sent: a stop was asked for after this command"
+SUPERSEDED = "Not sent because watering was being stopped"
 
 
 def describe_failure(err: Exception) -> str:
@@ -261,6 +261,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         # tell that a later one has overtaken it.
         self._runs = 0       # run commands asked for
         self._runs_sent = 0  # and those that reached their turn and were sent
+        self._run_accepted = 0  # which of those the controller last answered OK
         self._runs_in_flight = 0
         self._run_sent_at: float | None = None
         self._stops: Counter = Counter()  # by zone; None stops every zone
@@ -579,12 +580,12 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         # have started.
         self._commanded_zones |= zones
         stops = [(zone, self._stops[zone]) for zone in (None, *zones)]
-        sent = False
+        number = 0  # its place among the runs sent, once it is
 
         def sending() -> None:
-            nonlocal sent
-            sent = True
+            nonlocal number
             self._runs_sent += 1
+            number = self._runs_sent
             self._runs_in_flight += 1
 
         try:
@@ -595,10 +596,11 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                 or any(self._stops[zone] != n for zone, n in stops),
                 sending=sending,
             )
+            self._run_accepted = number
             if run == self._runs:
                 self._commanded_zones = zones
         finally:
-            if sent:
+            if number:
                 self._runs_in_flight -= 1
                 self._run_sent_at = time.monotonic()
             await self._refresh_now()
@@ -610,7 +612,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         sent = self._runs_sent
         try:
             await self._end_run(sent)
-            if self._runs_sent == sent:
+            if not self._overtaken(sent):
                 self._commanded_zones = frozenset()
         finally:
             await self._refresh_now()
@@ -628,22 +630,34 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         sent = self._runs_sent
         if not (self._status_lag() and self._commanded_zones == {zone}):
             elsewhere = await self._another_zone_watering(zone)
-            if elsewhere or self._runs_sent != sent:
+            if elsewhere or self._overtaken(sent):
                 # Leave that run alone.
                 await self._refresh_now()
                 return
         try:
-            await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "active"}, urgent=True)
+            try:
+                await self._post(
+                    ENDPOINT_STOP_SPRINKLERS, {"stop": "active"}, urgent=True,
+                    superseded=lambda: self._overtaken(sent),
+                )
+            except UpdateFailed:
+                if self._overtaken(sent):
+                    return  # a newer run went out first: it is left alone
+                raise
             await self._confirm_stopped(
                 lambda status: not status.get("running", True)
                 or int(status.get("zoneNumber", zone)) != zone,
-                lambda: self._runs_sent != sent,  # a newer run may be the one now watering
+                lambda: self._overtaken(sent),  # a newer run may be the one now watering
                 "watering stopped",
             )
-            if self._runs_sent == sent:
+            if not self._overtaken(sent):
                 self._commanded_zones -= {zone}
         finally:
             await self._refresh_now()
+
+    def _overtaken(self, sent: int) -> bool:
+        """A run sent after the first ``sent`` of them has been accepted."""
+        return self._run_accepted > sent
 
     async def _another_zone_watering(self, zone: int) -> bool:
         """A status read, believable about ``zone``, shows a different zone watering."""
@@ -683,18 +697,24 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
 
         The empty Run Now ends a manual run at once. A run the schedule started
         ignores it, so its zones are skipped one at a time, also when status.json
-        can't be read. Gives up quietly once a newer run has been sent (``sent``
-        is the count when this was asked for), and raises UpdateFailed if the
-        controller isn't seen to be idle.
+        can't be read. Gives up quietly once a newer run has been accepted (``sent``
+        is the number of runs sent when this was asked for), and raises
+        UpdateFailed if the controller isn't seen to be idle.
         """
         cleared = await self._clear_manual_run()
         deadline = time.monotonic() + END_RUN_SECONDS
-        wait = max(WRITE_SETTLE_SECONDS, self._status_lag())
+        # The second idle reading must be newer than any lag in status.json, also
+        # for a run HA did not send, such as one the schedule has just started.
+        wait = max(
+            WRITE_SETTLE_SECONDS,
+            COMMAND_SETTLE_SECONDS - SYSTEM_RETRY_SECONDS,
+            self._status_lag(),
+        )
         idle = 0
         for _ in range(END_RUN_ATTEMPTS):
             await asyncio.sleep(wait)
             wait = SYSTEM_RETRY_SECONDS
-            if self._runs_sent != sent:
+            if self._overtaken(sent):
                 return
             try:
                 status = await self._get(ENDPOINT_STATUS, urgent=True)
@@ -707,7 +727,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
                 try:
                     await self._post(
                         ENDPOINT_STOP_SPRINKLERS, {"stop": "active"}, urgent=True,
-                        superseded=lambda: self._runs_sent != sent,
+                        superseded=lambda: self._overtaken(sent),
                     )
                 except Exception as err:  # noqa: BLE001 — retried
                     _LOGGER.debug("Could not skip a zone: %s", err)
@@ -741,11 +761,11 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
     async def async_stop_all(self) -> None:
         """Stop all activity AND disable the system (System OFF button).
 
-        stop=off goes first, so nothing delays it. It only hides a run, which
-        comes back if the system is switched on before the run would have ended,
-        so a manual run is then ended with an empty Run Now. A scheduled run
-        can't be ended. Use async_stop_zone() to stop watering without disabling
-        the system.
+        stop=off goes first, so nothing delays it. It only hides a run, which can
+        come back when the system is switched on, so a manual run is then ended
+        with an empty Run Now. A scheduled run can't be ended: it comes back if
+        switched on before its scheduled end. Use async_stop_zone() to stop
+        watering without disabling the system.
         """
         self._stops[None] += 1
         self._system_offs += 1
@@ -777,7 +797,7 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
             except UpdateFailed:
                 self._last_command = None
                 raise
-            if self._runs_sent == sent:
+            if not self._overtaken(sent):
                 self._commanded_zones = frozenset()
             if not cleared:
                 raise RunNotEnded
@@ -856,8 +876,10 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
             )
         else:
             self._stops[None] += 1  # a run still waiting for its turn is dropped
-            await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "off"}, urgent=True)
-            await self._clear_manual_run()
+            try:
+                await self._post(ENDPOINT_STOP_SPRINKLERS, {"stop": "off"}, urgent=True)
+            finally:
+                await self._clear_manual_run()  # even if the OFF failed
         for attempt in range(SYSTEM_ATTEMPTS):
             await asyncio.sleep(WRITE_SETTLE_SECONDS if attempt == 0 else SYSTEM_RETRY_SECONDS)
             if superseded():
@@ -873,8 +895,9 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
     async def _restore_system(self, offs: int | None = None) -> None:
         """Switch back on after a rain delay (lock held), with no manual run waiting.
 
-        The delay ended any manual run when it was set; this covers one it missed.
-        A controller that is already on is left to water.
+        The delay ended any manual run when it was set; this covers one it missed,
+        and the system stays off if that still fails. A controller that is already
+        on is left to water.
         """
         if offs is None:
             offs = self._system_offs
@@ -883,8 +906,8 @@ class IrrigationCaddyCoordinator(DataUpdateCoordinator[IrrigationCaddyData]):
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not read status before switching the system on: %s", err)
             on = False
-        if not on:
-            await self._clear_manual_run()
+        if not on and not await self._clear_manual_run():
+            raise UpdateFailed("A manual run could not be ended, so the system was left off")
         await self._command_system(True, offs)
 
     async def async_switch_system_on(self) -> None:

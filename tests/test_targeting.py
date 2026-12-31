@@ -219,3 +219,18 @@ def test_the_service_descriptions_offer_the_controller():
     for name in ("strings.json", "translations/en.json"):
         services = json.loads((pkg / name).read_text(encoding="utf-8"))["services"]
         assert all("config_entry_id" in s["fields"] for s in services.values())
+
+
+@pytest.mark.parametrize("annotations,expected", [
+    ({"via_device": tuple, "via_device_id": str}, True),  # 2026.8 on
+    ({"via_device": tuple}, False),
+])
+def test_via_device_id_is_used_where_home_assistant_knows_it(monkeypatch, annotations, expected):
+    info = importlib.import_module("irrigation_caddy.device_info")
+    DeviceInfo = type("DeviceInfo", (dict,), {"__annotations__": annotations})
+    monkeypatch.setattr(sys.modules["homeassistant.helpers.entity"], "DeviceInfo", DeviceInfo)
+    try:
+        assert importlib.reload(info)._HAS_VIA_DEVICE_ID is expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(info)
