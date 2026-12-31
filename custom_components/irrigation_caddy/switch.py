@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import schedule as sched
 from .access import async_require_admin
 from .const import DOMAIN, MAX_PROGRAMS, OPTIMISTIC_TIMEOUT_SECONDS
-from .coordinator import IrrigationCaddyCoordinator, describe_failure
+from .coordinator import IrrigationCaddyCoordinator, RunNotEnded, describe_failure
 from .device_info import programs_device_info, run_now_device_info, system_device_info
 from .options import run_now_max, zone_duration
 
@@ -44,8 +44,9 @@ class IrrigationCaddyZoneSwitch(CoordinatorEntity[IrrigationCaddyCoordinator], S
 
     ON means the controller reports this specific zone as the one watering, so
     the switch stays on for the whole run instead of flicking back once the
-    command lands. OFF posts stop=active, which halts watering while leaving
-    the system enabled — the System switch is what disables the controller.
+    command lands. OFF posts stop=active, which stops this zone and leaves the
+    system enabled: a run of several zones carries on with the next one. The
+    Stop Watering button ends a whole run.
 
     Turning a zone on cancels whatever else was watering: the firmware's Run
     Now (pgmNum=4) submission replaces the active run rather than queueing.
@@ -191,6 +192,9 @@ class IrrigationCaddySystemSwitch(CoordinatorEntity[IrrigationCaddyCoordinator],
     async def async_turn_off(self, **kwargs: Any) -> None:
         try:
             await self.coordinator.async_stop_all()
+        except RunNotEnded as err:
+            self.async_write_ha_state()
+            raise HomeAssistantError(str(err)) from err
         except Exception as err:
             self.async_write_ha_state()
             raise HomeAssistantError(

@@ -82,6 +82,14 @@ class SystemController(FakeController):
         super().__init__()
         self.commands: list[str] = []
         self.ignore_commands = False
+        self.fail_empty_run = False
+
+    async def h_save(self, request):
+        form = dict(await request.post()) if request.method == "POST" else {}
+        if form.get("pgmNum") == "4":  # the empty Run Now that ends a manual run
+            self.commands.append("empty run")
+            return web.Response(status=500 if self.fail_empty_run else 200, text="done")
+        return await super().h_save(request)
 
     async def h_stop(self, request):
         form = dict(await request.post())
@@ -144,13 +152,13 @@ def test_set_switches_off_and_saves_then_expiry_switches_on(setup, rd):
         ctl, store = SystemController(), Store()
         async with setup(ctl, store) as c:
             await c.async_set_rain_delay(later(hours=24), "8 mm forecast")
-            assert ctl.commands == ["stop=off"] and ctl.status["allowRun"] is False
+            assert ctl.commands == ["stop=off", "empty run"] and ctl.status["allowRun"] is False
             assert store.data["switched_off"] is True and c.data.rain_delay.reason == "8 mm forecast"
             await c.async_refresh()
-            assert ctl.commands == ["stop=off"]  # nothing more while it runs
+            assert ctl.commands == ["stop=off", "empty run"]  # nothing more while it runs
             expire(c, rd)
             await c.async_refresh()
-            assert ctl.commands == ["stop=off", "run"] and ctl.status["allowRun"] is True
+            assert ctl.commands == ["stop=off", "empty run", "empty run", "run"] and ctl.status["allowRun"] is True
             assert c.rain_delay is None and store.data == {} and c.data.allow_run is True
 
     asyncio.run(go())
@@ -176,7 +184,7 @@ def test_extending_keeps_ownership_and_never_shortens(setup, rd):
             first = await c.async_set_rain_delay(later(hours=48), "first")
             second = await c.async_set_rain_delay(later(hours=2))
             assert second.until == first.until and second.switched_off and second.reason == "first"
-            assert ctl.commands == ["stop=off"]
+            assert ctl.commands == ["stop=off", "empty run"]
             third = await c.async_set_rain_delay(later(hours=72), "third")
             assert third.until > first.until and third.reason == "third"
 
@@ -193,7 +201,7 @@ def test_switched_on_at_the_controller_overrides_the_delay(setup, rd):
             assert c.rain_delay is not None  # still inside the grace period
             c.rain_delay = replace(c.rain_delay, set_at=later(minutes=-5))
             await c.async_refresh()
-            assert c.rain_delay is None and ctl.commands == ["stop=off"]
+            assert c.rain_delay is None and ctl.commands == ["stop=off", "empty run"]
 
     asyncio.run(go())
 

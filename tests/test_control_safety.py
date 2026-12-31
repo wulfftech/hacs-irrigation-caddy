@@ -28,9 +28,18 @@ class Controls(FakeController):
         self.max_in_flight = 0
         self.fail: set[str] = set()  # paths that answer 500
         self.queue: list[int] = []     # zones of the run still to water
-        self.paused: list[int] = []    # a run that stop=off interrupted
-        self.ignore_empty_run = False  # an all-zero Run Now leaves the run alone
-        self.ignore_skips = False      # stop=active leaves the run alone
+        self.paused: list[int] = []    # a run that stop=off has hidden
+        self.paused_prog = 0           # 4 for a manual run, 1-3 for a scheduled one
+        self.gap_reads = 0             # reads that show idle after each skip
+        self._gap = 0
+        self.run_delay = 0.0           # how long a Run Now takes to be answered
+
+    async def h_status(self, request):
+        if self._gap:
+            self._gap -= 1
+            self.requests.append("status")
+            return web.json_response({**self.status, "running": False, "zoneNumber": 0})
+        return await super().h_status(request)
 
     def water(self, zone, prog=4, then=()):
         self.status.update(running=True, zoneNumber=zone, progNumber=prog)
@@ -49,14 +58,17 @@ class Controls(FakeController):
             self._posted = True
             return web.Response(text="done")
         zones = [z for z in range(1, 10) if form[f"z{z}durMin"] != "0" or form[f"z{z}durHr"] != "0"]
-        if not zones:  # replaces the run with nothing, and nothing is left to resume
+        if not zones:  # ends a manual run, hidden or not; a scheduled run ignores it
             self.commands.append("empty run")
-            if not self.ignore_commands and not self.ignore_empty_run:
-                self.idle()
-                self.paused = []
+            if not self.ignore_commands:
+                if self.status["progNumber"] == 4:
+                    self.idle()
+                if self.paused_prog == 4:
+                    self.paused = []
             return web.Response(status=500 if self.fail_run else 200, text="done")
         self.run_forms.append(form)
         self.commands.append(f"zone {zones[0]}")
+        await asyncio.sleep(self.run_delay)
         if not self.lag and not self.ignore_commands:
             self.water(zones[0], then=zones[1:])
         return web.Response(status=500 if self.fail_run else 200, text="done")
@@ -66,14 +78,16 @@ class Controls(FakeController):
         self.commands.append(f"stop={form['stop']}")
         if self.fail_stop:
             return web.Response(status=500)
-        if not (self.ignore_commands or (self.ignore_skips and form["stop"] == "active")):
+        if not self.ignore_commands:
             if form["stop"] == "off":
                 if self.status["running"]:
                     self.paused = [self.status["zoneNumber"], *self.queue]
+                    self.paused_prog = self.status["progNumber"]
                 self.idle()
                 self.status["allowRun"] = False
             elif self.queue:  # only skips to the next zone
-                self.water(self.queue[0], then=self.queue[1:])
+                self.water(self.queue[0], prog=self.status["progNumber"], then=self.queue[1:])
+                self._gap = self.gap_reads
             else:
                 self.idle()
         return web.Response(text="done")
@@ -83,7 +97,7 @@ class Controls(FakeController):
         if not self.ignore_commands:
             self.status["allowRun"] = True
             if self.paused:
-                self.water(self.paused[0], then=self.paused[1:])
+                self.water(self.paused[0], prog=self.paused_prog, then=self.paused[1:])
                 self.paused = []
         return web.Response(text="done")
 
@@ -334,64 +348,210 @@ def test_off_sends_the_stop_when_status_shows_nothing_watering(make, switch):
 # --- Ending a run --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("stop", ["async_stop_zone", "async_stop_all"])
-def test_a_stop_ends_the_run_so_nothing_waters_later(make, stop):
+def test_stop_watering_ends_a_manual_run(make):
     async def go():
         ctl = Controls()
         async with make(ctl) as c:
+            ctl.water(2, then=[4, 5])
+            await c.async_stop_zone()
+            assert ctl.commands == ["empty run"] and ctl.status["running"] is False
+    run(go())
+
+
+@pytest.mark.parametrize("gap_reads", [0, 1])
+def test_stop_watering_steps_through_a_scheduled_runs_zones(make, gap_reads):
+    async def go():
+        ctl = Controls()
+        ctl.gap_reads = gap_reads  # status.json reads idle for a moment between zones
+        async with make(ctl) as c:
             ctl.water(2, prog=1, then=[4, 5])
-            await getattr(c, stop)()
-            off = ["stop=off"] if stop == "async_stop_all" else []
-            assert ctl.commands == ["empty run", *off]
+            await c.async_stop_zone()
+            assert ctl.commands == ["empty run", "stop=active", "stop=active", "stop=active"]
+            assert ctl.status["running"] is False and ctl.queue == []
+    run(go())
+
+
+def test_stop_watering_skips_zones_when_status_cannot_be_read(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2, prog=1, then=[4])
+            ctl.fail.add("/status.json")
+            with pytest.raises(UpdateFailed, match="not confirmed"):
+                await c.async_stop_zone()
+            assert ctl.commands[:3] == ["empty run", "stop=active", "stop=active"]
+            assert ctl.status["running"] is False
+    run(go())
+
+
+def test_system_off_switches_off_first_then_ends_a_manual_run(make):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2, then=[4, 5])
+            await c.async_stop_all()
+            assert ctl.commands == ["stop=off", "empty run"]
             await c.async_enable_system()
             assert ctl.status["running"] is False
     run(go())
 
 
-@pytest.mark.parametrize("stop", ["async_stop_zone", "async_stop_all"])
-def test_zones_are_skipped_when_the_empty_run_is_ignored(make, stop):
-    async def go():
-        ctl = Controls()
-        ctl.ignore_empty_run = True
-        async with make(ctl) as c:
-            ctl.water(2, prog=1, then=[4, 5])
-            await getattr(c, stop)()
-            off = ["stop=off"] if stop == "async_stop_all" else []
-            assert ctl.commands == ["empty run", "stop=active", "stop=active", "stop=active", *off]
-            assert ctl.status["running"] is False and ctl.paused == []
-    run(go())
-
-
-def test_system_off_with_nothing_running_only_switches_off(make):
-    async def go():
-        ctl = Controls()
-        async with make(ctl) as c:
-            await c.async_stop_all()
-            assert ctl.commands == ["stop=off"]  # the stored Run Now is left alone
-    run(go())
-
-
-def test_system_off_still_switches_off_when_the_run_cannot_be_ended(make, UpdateFailed):
-    async def go():
-        ctl = Controls()
-        ctl.ignore_empty_run = ctl.ignore_skips = True
-        async with make(ctl) as c:
-            ctl.water(2, then=[4])
-            with pytest.raises(UpdateFailed, match="resumes"):
-                await c.async_stop_all()
-            assert ctl.commands[-1] == "stop=off" and ctl.status["allowRun"] is False
-    run(go())
-
-
-def test_a_rain_delay_ends_the_run_so_it_does_not_resume(make, rd):
+def test_system_off_leaves_a_scheduled_run_to_the_clock(make):
     async def go():
         ctl = Controls()
         async with make(ctl) as c:
             ctl.water(2, prog=1, then=[4])
+            await c.async_stop_all()
+            assert ctl.commands == ["stop=off", "empty run"] and ctl.status["running"] is False
+            await c.async_enable_system()
+            assert (ctl.status["running"], ctl.status["zoneNumber"]) == (True, 2)
+    run(go())
+
+
+def test_system_off_reports_a_manual_run_it_could_not_end(make, switch, HomeAssistantError):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2, then=[4])
+            ctl.fail.add("/program.htm")
+            with pytest.raises(HomeAssistantError, match="^The system is off.*Press Stop Watering"):
+                await switch.IrrigationCaddySystemSwitch(c, Entry()).async_turn_off()
+            assert ctl.commands == ["stop=off"] and ctl.status["allowRun"] is False
+    run(go())
+
+
+def test_a_manual_run_is_ended_even_if_system_off_fails(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2)
+            ctl.fail_stop = True
+            with pytest.raises(Exception):
+                await c.async_stop_all()
+            assert ctl.commands == ["stop=off", "empty run"] and ctl.status["running"] is False
+    run(go())
+
+
+def test_stop_watering_while_off_reports_a_manual_run_it_could_not_end(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.status["allowRun"] = False
+            ctl.fail.add("/program.htm")
+            with pytest.raises(UpdateFailed, match="not ended"):
+                await c.async_stop_zone()
+    run(go())
+
+
+def test_stop_watering_succeeds_when_skipping_did_what_the_empty_run_could_not(make):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2)
+            ctl.fail.add("/program.htm")
+            await c.async_stop_zone()
+            assert ctl.commands == ["stop=active"] and ctl.status["running"] is False
+    run(go())
+
+
+def test_a_rain_delay_ends_a_manual_run_so_it_does_not_resume(make, rd):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2, then=[4])
             await c.async_set_rain_delay(datetime.now(timezone.utc) + timedelta(hours=1))
-            assert ctl.commands == ["empty run", "stop=off"]
+            assert ctl.commands == ["stop=off", "empty run"]
             await c.async_cancel_rain_delay()
             assert ctl.commands[-1] == "on" and ctl.status["running"] is False
+    run(go())
+
+
+def test_ending_a_rain_delay_clears_a_manual_run_it_missed(make, rd):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2, then=[4])
+            ctl.fail.add("/program.htm")
+            await c.async_set_rain_delay(datetime.now(timezone.utc) + timedelta(hours=1))
+            ctl.fail.clear()
+            await c.async_cancel_rain_delay()
+            assert ctl.commands == ["stop=off", "empty run", "on"]
+            assert ctl.status["running"] is False
+    run(go())
+
+
+def test_ending_a_delay_leaves_a_controller_already_on_watering(make, rd):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            await c.async_set_rain_delay(datetime.now(timezone.utc) + timedelta(hours=1))
+            ctl.status["allowRun"] = True  # switched on at the controller
+            ctl.water(3)
+            await c.async_cancel_rain_delay()
+            assert ctl.commands == ["stop=off", "empty run", "on"]
+            assert ctl.status["zoneNumber"] == 3
+    run(go())
+
+
+def test_cancelling_no_delay_does_not_stop_system_off_being_confirmed(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.ignore_commands = True
+            off = asyncio.create_task(c.async_stop_all())
+            await asyncio.sleep(0)
+            assert await c.async_cancel_rain_delay() is False
+            with pytest.raises(UpdateFailed):
+                await off
+    run(go())
+
+
+def test_a_run_asked_for_during_system_off_is_not_sent(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            off = asyncio.create_task(c.async_stop_all())
+            await asyncio.sleep(0)
+            with pytest.raises(UpdateFailed):
+                await c.async_run_zone(3, 5)
+            await off
+            assert not any(cmd.startswith("zone") for cmd in ctl.commands)
+    run(go())
+
+
+def test_a_dropped_run_does_not_make_stop_watering_give_up(make, UpdateFailed):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(2)
+            ctl.ignore_commands = True
+            ctl.read_delay = 0.05
+            poll = asyncio.create_task(c.async_refresh())
+            await asyncio.sleep(0.01)
+            stop = asyncio.create_task(c.async_stop_zone())
+            await asyncio.sleep(0)
+            start = asyncio.create_task(c.async_run_zone(6, 5))
+            await asyncio.sleep(0)
+            off = asyncio.create_task(c.async_stop_zone_switch(6))  # drops that run
+            results = await asyncio.gather(stop, start, off, poll, return_exceptions=True)
+            assert isinstance(results[0], UpdateFailed) and isinstance(results[1], UpdateFailed)
+    run(go())
+
+
+def test_a_zone_off_while_its_run_is_unanswered_stops_it(
+    make, coordinator_module, monkeypatch
+):
+    async def go():
+        ctl = Controls()
+        async with make(ctl) as c:
+            ctl.water(5)  # the run being replaced
+            ctl.run_delay = 0.1
+            monkeypatch.setattr(coordinator_module, "COMMAND_SETTLE_SECONDS", 0.2)
+            start = asyncio.create_task(c.async_run_zone(3, 5))
+            await asyncio.sleep(0.03)
+            await c.async_stop_zone_switch(3)
+            await start
+            assert ctl.commands == ["zone 3", "stop=active"] and ctl.status["running"] is False
     run(go())
 
 
@@ -416,7 +576,7 @@ def test_a_run_asked_for_while_stopping_is_left_running(make, coordinator_module
         ctl = Controls()
         async with make(ctl) as c:
             monkeypatch.setattr(coordinator_module, "WRITE_SETTLE_SECONDS", 0.2)
-            ctl.water(2, then=[4])
+            ctl.water(2, prog=1, then=[4])
             stop = asyncio.create_task(c.async_stop_zone())
             await asyncio.sleep(0.1)
             await c.async_run_zone(6, 5)
@@ -441,8 +601,8 @@ def test_a_stop_does_not_wait_for_a_slow_poll_and_never_overlaps_it(make):
             off = asyncio.create_task(c.async_stop_all())
             while "stop=off" not in ctl.commands:
                 await asyncio.sleep(0.005)
-            # the request in flight, then the read that looks for a run to end
-            assert len(ctl.requests) <= n + 2 and not poll.done()
+            # only the request in flight goes before it
+            assert len(ctl.requests) <= n + 1 and not poll.done()
             await asyncio.gather(poll, off)
             assert ctl.max_in_flight == 1
     run(go())
@@ -612,6 +772,7 @@ def test_button_failures_are_home_assistant_errors(make, button, HomeAssistantEr
     async def go():
         ctl = Controls()
         async with make(ctl) as c:
+            ctl.water(2)  # something for Stop Watering to fail to stop
             ctl.fail.update({"/stopSprinklers.htm", "/runProgram.htm", "/program.htm"})
             with pytest.raises(HomeAssistantError, match="Could not"):
                 await getattr(button, cls)(c, Entry(), *args).async_press()

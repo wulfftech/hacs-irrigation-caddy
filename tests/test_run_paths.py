@@ -106,7 +106,7 @@ def test_stop_and_system_off_reach_the_controller_before_status_shows_the_run(ma
             await system.async_turn_on()
             await c.async_refresh()
             assert system.is_on is True
-            assert ctl.commands == ["zone 3", "stop=active", "zone 4", "stop=off", "on"]
+            assert ctl.commands == ["zone 3", "empty run", "zone 4", "stop=off", "empty run", "on"]
     run(go())
 
 

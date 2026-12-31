@@ -16,7 +16,8 @@ A Home Assistant custom integration for the **KGControls Irrigation Caddy S1** (
 - **Schedule editor**: edit each program's days, start times and per-zone run times from the
   integration's **Configure** dialog
 - **Program buttons**: momentary "run program now" pushbuttons for each of the 3 programs
-- **Stop Watering button**: ends the run in progress, all its zones, without disabling the system
+- **Stop Watering button**: ends the run in progress, all its zones, without disabling the system.
+  Use it to end a run: a zone switch stops only its own zone
 - **Program enable switches**: arm/disarm any program's schedule (real persisted device state)
 - **Program state sensors**: per-program `running` / `enabled` / `disabled`, with the full
   schedule (days, start times, per-zone durations) exposed as attributes
@@ -86,7 +87,7 @@ For a controller named "Irrigation Caddy (icaddy.local)":
 | `button.run_program_N_now` × 3 | Button | Trigger that program's schedule immediately |
 | `button.stop_watering` | Button | End the run in progress (system stays enabled) |
 | `button.repeat_run_now` | Button | Replay the last manual watering's zone durations |
-| `switch.system` | Switch | Master ON/OFF (disables all watering when off). OFF also ends the run in progress |
+| `switch.system` | Switch | Master ON/OFF (disables all watering when off). OFF also ends a manual run |
 | `switch.program_N_enabled` × 3 | Switch | Arm/disarm each program's schedule |
 | `sensor.program_N_state` × 3 | Sensor | `running` / `enabled` / `disabled` + schedule attributes |
 | `sensor.run_now_state` | Sensor | `running` while a manual run is active + stored Run Now durations |
@@ -235,7 +236,7 @@ the controller's own calendar and have not been verified against its real schedu
 `irrigation_caddy.rain_delay` skips scheduled watering until a time (`hours: 24`, or
 `until: "2026-12-04 23:59:00"`, at most 7 days). The controller has no rain delay of its own, so
 this switches the whole controller off, like its System OFF button, and back on afterwards. That also
-ends anything running at that moment. `irrigation_caddy.cancel_rain_delay` ends it early.
+stops anything watering at that moment. `irrigation_caddy.cancel_rain_delay` ends it early.
 
 With **Configure → Who can edit schedules** limited to administrators, only they can set or cancel
 a delay (the two actions, the two buttons, and switching **System** on during a delay, which ends it).
@@ -245,11 +246,14 @@ Switching **System** off stays open to everyone.
 > **Upgrading to v2.1.0.** If you limit schedule editing to administrators, other users can no longer
 > set or cancel a rain delay.
 
-- System OFF from HA and a rain delay end the run in progress, so nothing is left over when the controller
-  is switched on again. System OFF **at the controller** only pauses a run, which it finishes when
-  switched back on.
-- Ending a run clears the controller's memory of the last manual run, so **Repeat Run Now** then has
-  nothing to repeat.
+- System OFF from HA and a rain delay stop watering at once and end a manual run (a zone switch, Run Now
+  or a program button).
+- A run started by the controller's own schedule cannot be ended while the system is off. Switched on
+  before that run's scheduled end, it carries on from where the clock says it should be. To end it, press
+  **Stop Watering** with the system on.
+- System OFF **at the controller** ends nothing: any run comes back if switched on before its end.
+- Stop Watering, System OFF and a rain delay clear the controller's memory of the last manual run, so
+  **Repeat Run Now** then has nothing to repeat.
 - Only what the delay switched off is switched back on: a controller that was already off stays off.
 - Switching the controller on during a delay (from HA or at the controller) ends the delay.
   Switching it off with the System switch in HA keeps it off afterwards.
@@ -314,8 +318,8 @@ ICEthS1-2.0.197) and verified by round-trip testing against a live device:
 | `GET /settingsVars.json` | Firmware version, max zone run time |
 | `GET /js/indexVarsDyn.js?program=N` | Per-program view variables. The `?program=` parameter is mandatory: without it the device returns whichever program it last had selected. `program=4` is the Run Now pseudo-program |
 | `POST /runProgram.htm` | Run a program now (`pgmNum`, `doProgram=1`, `runNow=true`) |
-| `POST /program.htm` | Save program schedule / run-now zone durations. A Run Now with every zone at 0 ends the run in progress |
-| `POST /stopSprinklers.htm` | Skip to the next zone (`stop=active`) or disable the system (`stop=off`, which only pauses a run) |
+| `POST /program.htm` | Save program schedule / run-now zone durations. A Run Now with every zone at 0 ends a manual run, not a scheduled one |
+| `POST /stopSprinklers.htm` | Skip to the next zone (`stop=active`) or disable the system (`stop=off`, which hides a run until the system is on again) |
 | `POST /runSprinklers.htm` | Re-enable the system (`run=run`) |
 
 Setup finds controllers with UDP discovery on port 30303: a broadcast of
